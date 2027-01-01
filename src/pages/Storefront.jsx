@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useRef } from 'react';
+import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import {
   MessageCircle,
@@ -23,6 +23,7 @@ import StoreLocation from '../components/StoreLocation';
 import ImageLightbox from '../components/ImageLightbox';
 import ProductVideo from '../components/ProductVideo';
 import SocialFooter from '../components/SocialFooter';
+import StorefrontPreloader from '../components/StorefrontPreloader';
 
 const getOptions = (value) => {
   if (Array.isArray(value)) return value.map((v) => String(v).trim()).filter(Boolean);
@@ -57,6 +58,7 @@ const Storefront = () => {
   const [products, setProducts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [preloaderDone, setPreloaderDone] = useState(false);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All');
@@ -80,7 +82,24 @@ const Storefront = () => {
   const currency = store?.currency || 'NGN';
   const money = (amount) => formatMoney(amount, currency);
 
+  const handlePreloaderComplete = useCallback(() => {
+    setPreloaderDone(true);
+  }, []);
+
   useEffect(() => {
+    // Reset cleanly when navigating from one vendor store to another
+    setStore(null);
+    setProducts([]);
+    setLoading(true);
+    setError('');
+    setPreloaderDone(false);
+    setSearchQuery('');
+    setSelectedCategory('All');
+    setSelectedProduct(null);
+    setLightboxOpen(false);
+    setLinkNotice('');
+    handledLink.current = null;
+
     const fetchStorefrontData = async () => {
       try {
         const storeRes = await api.get(`/stores/slug/${storeSlug}`);
@@ -97,6 +116,7 @@ const Storefront = () => {
     };
 
     if (storeSlug) fetchStorefrontData();
+    else setLoading(false);
   }, [storeSlug]);
 
   const productLink = (product) => `${window.location.origin}/store/${store?.slug || storeSlug}?product=${product._id}`;
@@ -127,10 +147,10 @@ const Storefront = () => {
     setSearchParams({}, { replace: true });
   };
 
-  // A shared product link (?product=ID) opens that product as soon as the store has loaded
+  // A shared product link (?product=ID) opens once the store AND preloader have finished
   useEffect(() => {
     const wanted = searchParams.get('product');
-    if (loading || !store || !wanted || handledLink.current === wanted) return;
+    if (loading || !preloaderDone || !store || !wanted || handledLink.current === wanted) return;
     handledLink.current = wanted;
 
     const match = products.find((p) => p._id === wanted);
@@ -141,7 +161,7 @@ const Storefront = () => {
       setSearchParams({}, { replace: true });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loading, store, products, searchParams]);
+  }, [loading, preloaderDone, store, products, searchParams]);
 
   // Modal: Escape closes it and the page behind stops scrolling
   useEffect(() => {
@@ -214,15 +234,8 @@ const Storefront = () => {
     });
   }, [products, searchQuery, selectedCategory]);
 
-  if (loading) {
-    return (
-      <div className="min-h-screen min-h-[100dvh] bg-gray-50 flex items-center justify-center">
-        <div className="w-12 h-12 border-4 border-[#25D366] border-t-transparent rounded-full animate-spin"></div>
-      </div>
-    );
-  }
-
-  if (error || !store) {
+  // If the store fails to load or doesn't exist, show error immediately without preloader showcase
+  if (!loading && (error || !store)) {
     return (
       <div className="min-h-screen min-h-[100dvh] flex flex-col items-center justify-center text-center px-4">
         <StoreIcon className="w-12 h-12 text-gray-300 mb-3" />
@@ -243,12 +256,12 @@ const Storefront = () => {
   const modalReviews = selectedProduct?.reviews || [];
   const modalAverage = averageRating(modalReviews);
 
-  const storeName = store.name || store.businessName;
-  const place = [store.location?.city, store.location?.state].filter(Boolean).join(', ');
-  const hasPhysicalShop = Boolean(store.hasPhysicalStore) && Boolean(store.location?.address);
+  const storeName = store?.name || store?.businessName || '';
+  const place = [store?.location?.city, store?.location?.state].filter(Boolean).join(', ');
+  const hasPhysicalShop = Boolean(store?.hasPhysicalStore) && Boolean(store?.location?.address);
 
-  const sellerDigits = store.whatsappDigits ?? normalizeWhatsapp(store.whatsappNumber);
-  const contactUrl = sellerDigits
+  const sellerDigits = store ? (store.whatsappDigits ?? normalizeWhatsapp(store.whatsappNumber)) : '';
+  const contactUrl = sellerDigits && store
     ? buildWhatsAppUrl(
         sellerDigits,
         `Hello, I found your store (${storeName}) on Vendira and would like to ask a question.\n\nStore link: ${window.location.origin}/store/${store.slug}`
@@ -258,147 +271,170 @@ const Storefront = () => {
   return (
     <div className="min-h-screen min-h-[100dvh] flex flex-col bg-[#F8FAFC] font-sans relative overflow-x-hidden">
 
-      {/* STORE HEADER */}
-      <div className="bg-white pb-6 sm:pb-8 shadow-sm">
-        <div
-          className={`h-36 sm:h-56 w-full relative overflow-hidden ${!store.coverImage?.url ? 'bg-gradient-to-r from-[#128C7E] to-[#25D366]' : ''}`}
-          style={store.coverImage?.url ? { backgroundImage: `url(${store.coverImage.url})`, backgroundSize: 'cover', backgroundPosition: 'center' } : {}}
-        >
-          <div className="absolute inset-0 bg-black/20"></div>
+      {/* VENDOR-AWARE PRELOADER (stays mounted across loading -> showcase -> exit) */}
+      <StorefrontPreloader
+        key={storeSlug}
+        storeSlug={storeSlug}
+        loading={loading}
+        store={store}
+        products={products}
+        oncePerSession={true}
+        showcaseMs={3800}
+        onComplete={handlePreloaderComplete}
+      />
+
+      {/* Quick spinner fallback for returning visitors whose preloader already ran this session */}
+      {loading && preloaderDone && (
+        <div className="min-h-screen min-h-[100dvh] bg-gray-50 flex items-center justify-center">
+          <div className="w-12 h-12 border-4 border-[#25D366] border-t-transparent rounded-full animate-spin"></div>
         </div>
+      )}
 
-        <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 relative -mt-14 sm:-mt-24">
-          <div className="bg-white rounded-3xl shadow-lg p-5 sm:p-8 flex flex-col sm:flex-row items-center sm:items-start text-center sm:text-left gap-4 sm:gap-6 border border-gray-100">
-            <div className="w-20 h-20 sm:w-32 sm:h-32 rounded-2xl bg-gray-50 border-4 border-white shadow-sm flex-shrink-0 flex items-center justify-center overflow-hidden z-10">
-              {store.logo?.url ? <img src={store.logo.url} alt={storeName} className="w-full h-full object-cover" /> : <StoreIcon className="w-10 h-10 sm:w-12 sm:h-12 text-gray-300" />}
+      {!loading && store && (
+        <>
+          {/* STORE HEADER */}
+          <div className="bg-white pb-6 sm:pb-8 shadow-sm">
+            <div
+              className={`h-36 sm:h-56 w-full relative overflow-hidden ${!store.coverImage?.url ? 'bg-gradient-to-r from-[#128C7E] to-[#25D366]' : ''}`}
+              style={store.coverImage?.url ? { backgroundImage: `url(${store.coverImage.url})`, backgroundSize: 'cover', backgroundPosition: 'center' } : {}}
+            >
+              <div className="absolute inset-0 bg-black/20"></div>
             </div>
-            <div className="flex-1 min-w-0 sm:mt-4 z-10">
-              <h1 className="text-xl sm:text-3xl font-black text-gray-900 break-words">{storeName}</h1>
-              {store.description && (
-                <p className="text-gray-600 mt-2 text-sm sm:text-base leading-relaxed max-w-2xl break-words">{store.description}</p>
-              )}
-              {place && (
-                <p className="inline-flex items-center text-xs font-semibold bg-gray-100 text-gray-600 px-2.5 py-1 rounded-full mt-3">
-                  <MapPin className="w-3 h-3 mr-1" /> {place}
-                </p>
-              )}
-            </div>
-            <div className="sm:mt-6 sm:ml-auto w-full sm:w-auto z-10">
-              {contactUrl ? (
-                <a href={contactUrl} target="_blank" rel="noopener noreferrer" className="w-full sm:w-auto flex items-center justify-center px-6 py-3.5 bg-gray-900 hover:bg-gray-800 text-white font-bold rounded-xl shadow-sm transition-colors">
-                  <MessageCircle className="w-5 h-5 mr-2 text-[#25D366]" /> Contact Seller
-                </a>
-              ) : (
-                <p className="text-xs text-gray-400 bg-gray-50 border border-dashed border-gray-200 rounded-xl px-4 py-3">WhatsApp not available for this store yet</p>
-              )}
-            </div>
-          </div>
-        </div>
-      </div>
 
-      {/* PRODUCT CATALOGUE */}
-      <div className="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 mt-8 sm:mt-10 pb-16 sm:pb-20">
-
-        {linkNotice && (
-          <div role="status" className="mb-5 flex items-start gap-3 bg-amber-50 border border-amber-200 rounded-xl p-3.5">
-            <AlertCircle className="w-5 h-5 text-amber-600 flex-shrink-0 mt-0.5" />
-            <p className="text-sm text-amber-900 flex-1">{linkNotice}</p>
-            <button onClick={() => setLinkNotice('')} aria-label="Dismiss" className="text-amber-700 hover:text-amber-900"><X className="w-4 h-4" /></button>
-          </div>
-        )}
-
-        {/* Address, directions and map: only for stores with a physical shop.
-            Online-only stores already show their city in the header. */}
-        {hasPhysicalShop && <StoreLocation store={store} />}
-
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between mb-5 sm:mb-6 gap-3 sm:gap-4">
-          <div className="flex items-center flex-wrap gap-y-2">
-            <ShoppingBag className="w-5 h-5 sm:w-6 sm:h-6 text-[#128C7E] mr-2" />
-            <h2 className="text-lg sm:text-2xl font-bold text-gray-900">Available Products</h2>
-            <span className="ml-3 bg-emerald-100 text-[#128C7E] text-xs font-bold px-2.5 py-1 rounded-full whitespace-nowrap">{filteredProducts.length} Items</span>
-          </div>
-          <div className="relative w-full sm:w-72">
-            <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none"><Search className="h-4 w-4 text-gray-400" /></div>
-            <input
-              type="search"
-              placeholder="Search products..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full pl-10 pr-4 py-2.5 border border-gray-200 rounded-xl focus:ring-2 focus:ring-[#25D366] text-base sm:text-sm"
-            />
-          </div>
-        </div>
-
-        {categories.length > 2 && (
-          <div className="flex overflow-x-auto pb-3 mb-3 gap-2 -mx-4 px-4 sm:mx-0 sm:px-0" style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}>
-            {categories.map((cat) => (
-              <button
-                key={cat}
-                onClick={() => setSelectedCategory(cat)}
-                className={`whitespace-nowrap flex-shrink-0 px-4 sm:px-5 py-2 rounded-full text-sm font-bold transition-all border ${
-                  selectedCategory === cat
-                    ? 'bg-[#128C7E] border-[#128C7E] text-white shadow-sm'
-                    : 'bg-white border-gray-200 text-gray-600 hover:border-[#128C7E] hover:text-[#128C7E]'
-                }`}
-              >
-                {cat}
-              </button>
-            ))}
-          </div>
-        )}
-
-        {filteredProducts.length === 0 ? (
-          <div className="text-center py-10 sm:py-12 px-4 bg-white rounded-2xl border border-gray-100 mt-4">
-            <Search className="w-12 h-12 text-gray-300 mx-auto mb-3" />
-            <h3 className="text-lg font-bold text-gray-900">{products.length === 0 ? 'No products yet' : 'No products found'}</h3>
-            <p className="text-gray-500 text-sm sm:text-base">
-              {products.length === 0 ? 'This store is still adding its products. Please check back soon.' : 'Try adjusting your search or selecting a different category.'}
-            </p>
-          </div>
-        ) : (
-          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-6">
-            {filteredProducts.map((p) => (
-              <div key={p._id} onClick={() => handleOpenProduct(p)} className="bg-white rounded-2xl overflow-hidden shadow-sm hover:shadow-lg transition-all group border border-gray-100 flex flex-col cursor-pointer min-w-0">
-                <div className="aspect-square bg-gray-50 relative overflow-hidden flex items-center justify-center">
-                  {p.images?.length > 0 ? <img src={p.images[0].url} alt={p.name} loading="lazy" className="w-full h-full object-cover group-hover:scale-105 transition-transform" /> : <ShoppingBag className="w-10 h-10 sm:w-12 sm:h-12 text-gray-300" />}
-                  {p.status === 'limited' && (
-                    <span className="absolute top-2 left-2 bg-amber-500 text-white text-[10px] font-bold px-2 py-1 rounded-full">Limited stock</span>
+            <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 relative -mt-14 sm:-mt-24">
+              <div className="bg-white rounded-3xl shadow-lg p-5 sm:p-8 flex flex-col sm:flex-row items-center sm:items-start text-center sm:text-left gap-4 sm:gap-6 border border-gray-100">
+                <div className="w-20 h-20 sm:w-32 sm:h-32 rounded-2xl bg-gray-50 border-4 border-white shadow-sm flex-shrink-0 flex items-center justify-center overflow-hidden z-10">
+                  {store.logo?.url ? <img src={store.logo.url} alt={storeName} className="w-full h-full object-cover" /> : <StoreIcon className="w-10 h-10 sm:w-12 sm:h-12 text-gray-300" />}
+                </div>
+                <div className="flex-1 min-w-0 sm:mt-4 z-10">
+                  <h1 className="text-xl sm:text-3xl font-black text-gray-900 break-words">{storeName}</h1>
+                  {store.description && (
+                    <p className="text-gray-600 mt-2 text-sm sm:text-base leading-relaxed max-w-2xl break-words">{store.description}</p>
                   )}
-                  {p.video?.url && (
-                    <span className="absolute top-2 right-2 bg-black/60 text-white p-1.5 rounded-full" title="Has a video">
-                      <Play className="w-3 h-3 fill-white" />
-                      <span className="sr-only">Has a video</span>
-                    </span>
+                  {place && (
+                    <p className="inline-flex items-center text-xs font-semibold bg-gray-100 text-gray-600 px-2.5 py-1 rounded-full mt-3">
+                      <MapPin className="w-3 h-3 mr-1" /> {place}
+                    </p>
                   )}
                 </div>
-                <div className="p-3 sm:p-5 flex flex-col flex-1 min-w-0">
-                  <h3 className="font-semibold text-gray-900 text-sm sm:text-base leading-tight mb-1 truncate">{p.name}</h3>
-
-                  {p.reviews?.length > 0 && (
-                    <div className="flex items-center mb-2">
-                      <Star className="w-3 h-3 text-yellow-400 fill-yellow-400 mr-1" />
-                      <span className="text-xs text-gray-500 font-medium">
-                        {averageRating(p.reviews).toFixed(1)} ({p.reviews.length})
-                      </span>
-                    </div>
+                <div className="sm:mt-6 sm:ml-auto w-full sm:w-auto z-10">
+                  {contactUrl ? (
+                    <a href={contactUrl} target="_blank" rel="noopener noreferrer" className="w-full sm:w-auto flex items-center justify-center px-6 py-3.5 bg-gray-900 hover:bg-gray-800 text-white font-bold rounded-xl shadow-sm transition-colors">
+                      <MessageCircle className="w-5 h-5 mr-2 text-[#25D366]" /> Contact Seller
+                    </a>
+                  ) : (
+                    <p className="text-xs text-gray-400 bg-gray-50 border border-dashed border-gray-200 rounded-xl px-4 py-3">WhatsApp not available for this store yet</p>
                   )}
-
-                  <div className="mt-auto pt-2 flex items-center justify-between gap-2 border-t border-gray-50">
-                    <p className="text-base sm:text-lg font-black text-[#128C7E] truncate">{money(p.price)}</p>
-                    <div className="hidden sm:block bg-gray-50 p-1.5 rounded-lg text-gray-400 group-hover:bg-[#25D366] group-hover:text-white transition-colors flex-shrink-0"><ChevronRight className="w-4 h-4" /></div>
-                  </div>
                 </div>
               </div>
-            ))}
+            </div>
           </div>
-        )}
-      </div>
 
-      {/* FOOTER: social links. Renders nothing when the vendor hasn't added any. */}
-      <SocialFooter links={store.socialLinks} storeName={storeName} />
+          {/* PRODUCT CATALOGUE */}
+          <div className="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 mt-8 sm:mt-10 pb-16 sm:pb-20">
+
+            {linkNotice && (
+              <div role="status" className="mb-5 flex items-start gap-3 bg-amber-50 border border-amber-200 rounded-xl p-3.5">
+                <AlertCircle className="w-5 h-5 text-amber-600 flex-shrink-0 mt-0.5" />
+                <p className="text-sm text-amber-900 flex-1">{linkNotice}</p>
+                <button onClick={() => setLinkNotice('')} aria-label="Dismiss" className="text-amber-700 hover:text-amber-900"><X className="w-4 h-4" /></button>
+              </div>
+            )}
+
+            {/* Address, directions and map: only for stores with a physical shop.
+                Online-only stores already show their city in the header. */}
+            {hasPhysicalShop && <StoreLocation store={store} />}
+
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between mb-5 sm:mb-6 gap-3 sm:gap-4">
+              <div className="flex items-center flex-wrap gap-y-2">
+                <ShoppingBag className="w-5 h-5 sm:w-6 sm:h-6 text-[#128C7E] mr-2" />
+                <h2 className="text-lg sm:text-2xl font-bold text-gray-900">Available Products</h2>
+                <span className="ml-3 bg-emerald-100 text-[#128C7E] text-xs font-bold px-2.5 py-1 rounded-full whitespace-nowrap">{filteredProducts.length} Items</span>
+              </div>
+              <div className="relative w-full sm:w-72">
+                <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none"><Search className="h-4 w-4 text-gray-400" /></div>
+                <input
+                  type="search"
+                  placeholder="Search products..."
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  className="w-full pl-10 pr-4 py-2.5 border border-gray-200 rounded-xl focus:ring-2 focus:ring-[#25D366] text-base sm:text-sm"
+                />
+              </div>
+            </div>
+
+            {categories.length > 2 && (
+              <div className="flex overflow-x-auto pb-3 mb-3 gap-2 -mx-4 px-4 sm:mx-0 sm:px-0" style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}>
+                {categories.map((cat) => (
+                  <button
+                    key={cat}
+                    onClick={() => setSelectedCategory(cat)}
+                    className={`whitespace-nowrap flex-shrink-0 px-4 sm:px-5 py-2 rounded-full text-sm font-bold transition-all border ${
+                      selectedCategory === cat
+                        ? 'bg-[#128C7E] border-[#128C7E] text-white shadow-sm'
+                        : 'bg-white border-gray-200 text-gray-600 hover:border-[#128C7E] hover:text-[#128C7E]'
+                    }`}
+                  >
+                    {cat}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {filteredProducts.length === 0 ? (
+              <div className="text-center py-10 sm:py-12 px-4 bg-white rounded-2xl border border-gray-100 mt-4">
+                <Search className="w-12 h-12 text-gray-300 mx-auto mb-3" />
+                <h3 className="text-lg font-bold text-gray-900">{products.length === 0 ? 'No products yet' : 'No products found'}</h3>
+                <p className="text-gray-500 text-sm sm:text-base">
+                  {products.length === 0 ? 'This store is still adding its products. Please check back soon.' : 'Try adjusting your search or selecting a different category.'}
+                </p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-6">
+                {filteredProducts.map((p) => (
+                  <div key={p._id} onClick={() => handleOpenProduct(p)} className="bg-white rounded-2xl overflow-hidden shadow-sm hover:shadow-lg transition-all group border border-gray-100 flex flex-col cursor-pointer min-w-0">
+                    <div className="aspect-square bg-gray-50 relative overflow-hidden flex items-center justify-center">
+                      {p.images?.length > 0 ? <img src={p.images[0].url} alt={p.name} loading="lazy" className="w-full h-full object-cover group-hover:scale-105 transition-transform" /> : <ShoppingBag className="w-10 h-10 sm:w-12 sm:h-12 text-gray-300" />}
+                      {p.status === 'limited' && (
+                        <span className="absolute top-2 left-2 bg-amber-500 text-white text-[10px] font-bold px-2 py-1 rounded-full">Limited stock</span>
+                      )}
+                      {p.video?.url && (
+                        <span className="absolute top-2 right-2 bg-black/60 text-white p-1.5 rounded-full" title="Has a video">
+                          <Play className="w-3 h-3 fill-white" />
+                          <span className="sr-only">Has a video</span>
+                        </span>
+                      )}
+                    </div>
+                    <div className="p-3 sm:p-5 flex flex-col flex-1 min-w-0">
+                      <h3 className="font-semibold text-gray-900 text-sm sm:text-base leading-tight mb-1 truncate">{p.name}</h3>
+
+                      {p.reviews?.length > 0 && (
+                        <div className="flex items-center mb-2">
+                          <Star className="w-3 h-3 text-yellow-400 fill-yellow-400 mr-1" />
+                          <span className="text-xs text-gray-500 font-medium">
+                            {averageRating(p.reviews).toFixed(1)} ({p.reviews.length})
+                          </span>
+                        </div>
+                      )}
+
+                      <div className="mt-auto pt-2 flex items-center justify-between gap-2 border-t border-gray-50">
+                        <p className="text-base sm:text-lg font-black text-[#128C7E] truncate">{money(p.price)}</p>
+                        <div className="hidden sm:block bg-gray-50 p-1.5 rounded-lg text-gray-400 group-hover:bg-[#25D366] group-hover:text-white transition-colors flex-shrink-0"><ChevronRight className="w-4 h-4" /></div>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* FOOTER: social links. Renders nothing when the vendor hasn't added any. */}
+          <SocialFooter links={store.socialLinks} storeName={storeName} />
+        </>
+      )}
 
       {/* PRODUCT MODAL: bottom sheet on phones, centered two-column dialog from md up */}
-      {selectedProduct && (
+      {selectedProduct && store && (
         <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-6" role="dialog" aria-modal="true" aria-label={selectedProduct.name}>
           <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={handleCloseModal}></div>
 
