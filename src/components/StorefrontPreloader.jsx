@@ -21,22 +21,17 @@ import {
   MapPin,
 } from 'lucide-react';
 import { lockScroll, unlockScroll } from '../utils/scrollLock';
+import { getBrandTheme } from '../utils/brandTheme';
 
 const LOCK_KEY = 'storefront-preloader';
 
-// Dynamic visual themes matched against each vendor's real categories, products, name & description
+// Niche profiles provide the icon, label & tagline; colors come from the vendor's brandColor
 const NICHE_PROFILES = [
   {
     key: 'footwear',
     label: 'Footwear & Kicks',
     icon: Footprints,
     regex: /\b(shoe|shoes|sneaker|sneakers|footwear|boot|boots|heel|heels|sandal|sandals|slipper|slippers|slide|slides|loafer|loafers|kicks|crocs|palms)\b/gi,
-    bg: 'radial-gradient(circle at 50% 42%, #293548 0%, #111827 52%, #070b14 100%)',
-    glow: 'rgba(249, 115, 22, 0.30)',
-    accent: '#fb923c',
-    accentDark: '#111827',
-    pillBg: 'rgba(251, 146, 60, 0.14)',
-    pillBorder: 'rgba(251, 146, 60, 0.35)',
     tagline: 'Stepping into the collection…',
   },
   {
@@ -44,12 +39,6 @@ const NICHE_PROFILES = [
     label: 'Fashion & Apparel',
     icon: Shirt,
     regex: /\b(cloth|clothes|clothing|fashion|apparel|wear|wears|dress|dresses|shirt|shirts|hoodie|hoodies|jacket|jackets|jeans|trouser|trousers|skirt|skirts|thrift|okrika|boutique|ankara|abaya|kaftan|native|agbada|tailor|tailored|outfit|outfits|fabric|textile|textiles|streetwear|jersey|jerseys|bag|bags|handbag|handbags|cap|caps|hat|hats|denim)\b/gi,
-    bg: 'radial-gradient(circle at 50% 42%, #312e4f 0%, #171526 52%, #090812 100%)',
-    glow: 'rgba(232, 121, 249, 0.24)',
-    accent: '#e879f9',
-    accentDark: '#171526',
-    pillBg: 'rgba(232, 121, 249, 0.14)',
-    pillBorder: 'rgba(232, 121, 249, 0.32)',
     tagline: 'Curating the latest drops…',
   },
   {
@@ -57,12 +46,6 @@ const NICHE_PROFILES = [
     label: 'Beauty & Care',
     icon: Sparkles,
     regex: /\b(beauty|skincare|skin|cosmetic|cosmetics|makeup|perfume|perfumes|fragrance|fragrances|scent|scents|lotion|cream|serum|soap|glow|hair|wig|wigs|braid|braids|extension|extensions|lash|lashes|nail|nails|lip|lips|gloss|spa|salon|barber|grooming|shea|butter)\b/gi,
-    bg: 'radial-gradient(circle at 50% 42%, #591c3d 0%, #2a0c1d 52%, #13040d 100%)',
-    glow: 'rgba(244, 114, 182, 0.32)',
-    accent: '#f472b6',
-    accentDark: '#2a0c1d',
-    pillBg: 'rgba(244, 114, 182, 0.15)',
-    pillBorder: 'rgba(244, 114, 182, 0.34)',
     tagline: 'Preparing your beauty shelf…',
   },
   {
@@ -70,12 +53,6 @@ const NICHE_PROFILES = [
     label: 'Food & Treats',
     icon: Utensils,
     regex: /\b(food|foods|meal|meals|kitchen|catering|cook|chef|restaurant|eatery|grill|bbq|suya|shawarma|pizza|burger|snack|snacks|pastry|pastries|bakery|baker|bake|cake|cakes|cupcake|bread|dessert|chops|jollof|rice|soup|drink|drinks|juice|smoothie|coffee|tea|cafe|boba|chocolate|spice|spices|farm|grocery|groceries|organic|fruit|fruits|meat|fish|parfait)\b/gi,
-    bg: 'radial-gradient(circle at 50% 42%, #5a2d16 0%, #2b1409 52%, #130804 100%)',
-    glow: 'rgba(251, 191, 36, 0.30)',
-    accent: '#fbbf24',
-    accentDark: '#2b1409',
-    pillBg: 'rgba(251, 191, 36, 0.14)',
-    pillBorder: 'rgba(251, 191, 36, 0.34)',
     tagline: 'Setting out the fresh menu…',
   },
   {
@@ -83,12 +60,6 @@ const NICHE_PROFILES = [
     label: 'Tech & Gadgets',
     icon: Smartphone,
     regex: /\b(phone|phones|iphone|samsung|android|gadget|gadgets|tech|electronic|electronics|laptop|laptops|computer|computers|macbook|tablet|ipad|charger|cable|airpod|airpods|earbud|earbuds|headphone|headphones|speaker|speakers|console|gaming|ps5|xbox|camera|tv|powerbank|inverter|solar|router|modem)\b/gi,
-    bg: 'radial-gradient(circle at 50% 42%, #0c4a6e 0%, #08243b 52%, #03101d 100%)',
-    glow: 'rgba(56, 189, 248, 0.32)',
-    accent: '#38bdf8',
-    accentDark: '#08243b',
-    pillBg: 'rgba(56, 189, 248, 0.15)',
-    pillBorder: 'rgba(56, 189, 248, 0.35)',
     tagline: 'Powering up the catalogue…',
   },
   {
@@ -96,12 +67,6 @@ const NICHE_PROFILES = [
     label: 'Jewelry & Watches',
     icon: Gem,
     regex: /\b(jewelry|jewellery|watch|watches|wristwatch|ring|rings|necklace|necklaces|bracelet|bracelets|earring|earrings|chain|chains|gold|silver|diamond|luxury|pendant|bangle|cufflink|eyewear|sunglasses|shades|glasses)\b/gi,
-    bg: 'radial-gradient(circle at 50% 42%, #2c2519 0%, #15120d 52%, #090705 100%)',
-    glow: 'rgba(234, 179, 8, 0.30)',
-    accent: '#facc15',
-    accentDark: '#15120d',
-    pillBg: 'rgba(250, 204, 21, 0.14)',
-    pillBorder: 'rgba(250, 204, 21, 0.34)',
     tagline: 'Unveiling timeless pieces…',
   },
   {
@@ -109,12 +74,6 @@ const NICHE_PROFILES = [
     label: 'Home & Living',
     icon: HomeIcon,
     regex: /\b(home|furniture|decor|interior|sofa|chair|chairs|table|bed|bedding|duvet|curtain|curtains|pillow|lamp|lighting|kitchenware|pot|pots|plate|appliance|appliances|blender|fan|rug|carpet|shelf|ceramic|candle|candles|diffuser)\b/gi,
-    bg: 'radial-gradient(circle at 50% 42%, #1d3c34 0%, #0e201b 52%, #060f0c 100%)',
-    glow: 'rgba(134, 239, 172, 0.24)',
-    accent: '#86efac',
-    accentDark: '#0e201b',
-    pillBg: 'rgba(134, 239, 172, 0.13)',
-    pillBorder: 'rgba(134, 239, 172, 0.30)',
     tagline: 'Arranging the showroom…',
   },
   {
@@ -122,12 +81,6 @@ const NICHE_PROFILES = [
     label: 'Health & Fitness',
     icon: Dumbbell,
     regex: /\b(gym|fitness|workout|sport|sports|sportswear|athletic|protein|supplement|supplements|dumbbell|yoga|health|wellness|vitamin|vitamins|herbal|detox|activewear)\b/gi,
-    bg: 'radial-gradient(circle at 50% 42%, #134e4a 0%, #082927 52%, #031413 100%)',
-    glow: 'rgba(45, 212, 191, 0.30)',
-    accent: '#2dd4bf',
-    accentDark: '#082927',
-    pillBg: 'rgba(45, 212, 191, 0.14)',
-    pillBorder: 'rgba(45, 212, 191, 0.34)',
     tagline: 'Getting your gear ready…',
   },
   {
@@ -135,12 +88,6 @@ const NICHE_PROFILES = [
     label: 'Auto & Parts',
     icon: Car,
     regex: /\b(car|cars|auto|automobile|automotive|vehicle|tyre|tire|engine|brake|spare|parts|motor|bike|motorcycle|helmet|detailing)\b/gi,
-    bg: 'radial-gradient(circle at 50% 42%, #374151 0%, #161b22 52%, #090c10 100%)',
-    glow: 'rgba(239, 68, 68, 0.28)',
-    accent: '#f87171',
-    accentDark: '#161b22',
-    pillBg: 'rgba(248, 113, 113, 0.14)',
-    pillBorder: 'rgba(248, 113, 113, 0.34)',
     tagline: 'Revving up the inventory…',
   },
   {
@@ -148,12 +95,6 @@ const NICHE_PROFILES = [
     label: 'Kids & Baby',
     icon: Baby,
     regex: /\b(baby|babies|kid|kids|child|children|toddler|toy|toys|stroller|diaper|school|uniform|maternity|infant)\b/gi,
-    bg: 'radial-gradient(circle at 50% 42%, #1e3a5f 0%, #0f2036 52%, #07101c 100%)',
-    glow: 'rgba(253, 224, 71, 0.28)',
-    accent: '#fde047',
-    accentDark: '#0f2036',
-    pillBg: 'rgba(253, 224, 71, 0.14)',
-    pillBorder: 'rgba(253, 224, 71, 0.34)',
     tagline: 'Opening the little ones’ shop…',
   },
   {
@@ -161,12 +102,6 @@ const NICHE_PROFILES = [
     label: 'Books & Digital',
     icon: BookOpen,
     regex: /\b(book|books|novel|stationery|journal|planner|course|courses|ebook|ebooks|digital|template|templates|print|printing|study|library|pen|notebook)\b/gi,
-    bg: 'radial-gradient(circle at 50% 42%, #312e81 0%, #1a1847 52%, #0c0b24 100%)',
-    glow: 'rgba(165, 180, 252, 0.30)',
-    accent: '#a5b4fc',
-    accentDark: '#1a1847',
-    pillBg: 'rgba(165, 180, 252, 0.14)',
-    pillBorder: 'rgba(165, 180, 252, 0.34)',
     tagline: 'Opening the digital shelf…',
   },
   {
@@ -174,12 +109,6 @@ const NICHE_PROFILES = [
     label: 'Gifts & Crafts',
     icon: Flower2,
     regex: /\b(art|artwork|painting|portrait|craft|crafts|handmade|gift|gifts|hamper|hampers|flower|flowers|bouquet|floral|balloon|balloons|event|party|surprise|souvenir|frame|sculpture)\b/gi,
-    bg: 'radial-gradient(circle at 50% 42%, #4a1d4f 0%, #240d27 52%, #110512 100%)',
-    glow: 'rgba(251, 146, 180, 0.30)',
-    accent: '#fda4af',
-    accentDark: '#240d27',
-    pillBg: 'rgba(253, 164, 175, 0.14)',
-    pillBorder: 'rgba(253, 164, 175, 0.34)',
     tagline: 'Wrapping up the collection…',
   },
 ];
@@ -188,12 +117,6 @@ const DEFAULT_NICHE = {
   key: 'general',
   label: 'Online Store',
   icon: Store,
-  bg: 'radial-gradient(circle at 50% 42%, #0d6e63 0%, #075E54 45%, #032d28 100%)',
-  glow: 'rgba(37, 211, 102, 0.30)',
-  accent: '#25D366',
-  accentDark: '#032d28',
-  pillBg: 'rgba(37, 211, 102, 0.15)',
-  pillBorder: 'rgba(37, 211, 102, 0.35)',
   tagline: 'Opening storefront…',
 };
 
@@ -355,17 +278,14 @@ const StorefrontPreloader = ({
     timersRef.current.push(window.setTimeout(finish, 760));
   }, [clearTimers, finish]);
 
-  // Always clean up timers on unmount
   useEffect(() => {
     return () => clearTimers();
   }, [clearTimers]);
 
-  // Reset logo error if store logo URL changes
   useEffect(() => {
     setLogoFailed(false);
   }, [store?.logo?.url]);
 
-  // Safe, reference-counted scroll lock (unlocks as soon as exit begins or if skipped)
   useEffect(() => {
     if (!visible) {
       unlockScroll(LOCK_KEY);
@@ -384,7 +304,6 @@ const StorefrontPreloader = ({
     };
   }, [visible, stage]);
 
-  // Escape key skips the preloader immediately
   useEffect(() => {
     if (!visible || stage === 'exit') return;
     const onKeyDown = (e) => {
@@ -394,7 +313,6 @@ const StorefrontPreloader = ({
     return () => document.removeEventListener('keydown', onKeyDown);
   }, [visible, stage, handleSkip]);
 
-  // Stage 1 -> Stage 2 once store data arrives (minimum 420ms connect beat prevents flash)
   useEffect(() => {
     if (!visible || stage !== 'connecting' || loading || !store) return;
     const elapsed = Date.now() - mountTimeRef.current;
@@ -404,7 +322,6 @@ const StorefrontPreloader = ({
     return () => window.clearTimeout(id);
   }, [visible, stage, loading, store]);
 
-  // Stage 2 -> Stage 3 -> unmount
   useEffect(() => {
     if (!visible || stage !== 'showcase') return;
     const tExit = window.setTimeout(() => {
@@ -419,6 +336,7 @@ const StorefrontPreloader = ({
     };
   }, [visible, stage, showcaseMs, finish]);
 
+  const theme = useMemo(() => getBrandTheme(store?.brandColor), [store?.brandColor]);
   const niche = useMemo(() => detectStoreNiche(store, products), [store, products]);
   const topCategories = useMemo(() => getTopCategories(products, 3), [products]);
   const orbitProducts = useMemo(() => getOrbitProducts(products, 4), [products]);
@@ -431,6 +349,7 @@ const StorefrontPreloader = ({
   const NicheIcon = niche.icon;
   const hasLogo = Boolean(store?.logo?.url) && !logoFailed;
   const showShowcase = Boolean(store) && (stage === 'showcase' || stage === 'exit');
+  const bgGradient = `radial-gradient(circle at 50% 42%, ${theme.mid} 0%, ${theme.dark} 48%, ${theme.deep} 100%)`;
 
   return (
     <div
@@ -441,7 +360,7 @@ const StorefrontPreloader = ({
         stage === 'exit' ? 'pointer-events-none' : ''
       }`}
       style={{
-        background: niche.bg,
+        background: bgGradient,
         transform: stage === 'exit' ? 'translateY(-102%)' : 'translateY(0%)',
         borderBottomLeftRadius: stage === 'exit' ? '48px' : '0px',
         borderBottomRightRadius: stage === 'exit' ? '48px' : '0px',
@@ -453,16 +372,16 @@ const StorefrontPreloader = ({
       <div
         className="pointer-events-none absolute inset-0 opacity-[0.14]"
         style={{
-          backgroundImage: `radial-gradient(${niche.accent} 1px, transparent 1px)`,
+          backgroundImage: `radial-gradient(${theme.accent} 1px, transparent 1px)`,
           backgroundSize: '26px 26px',
         }}
       />
 
-      {/* Ambient radial glow tinted to the vendor's niche */}
+      {/* Ambient radial glow */}
       <div
         className="pointer-events-none absolute w-[32rem] h-[32rem] rounded-full blur-3xl transition-all duration-1000"
         style={{
-          background: `radial-gradient(circle, ${niche.glow} 0%, transparent 70%)`,
+          background: `radial-gradient(circle, ${theme.glow} 0%, transparent 70%)`,
           transform: showShowcase ? 'scale(1.18)' : 'scale(0.8)',
         }}
       />
@@ -472,10 +391,10 @@ const StorefrontPreloader = ({
         <div className="relative w-full h-64 sm:h-72 flex items-center justify-center">
           <div
             className="pointer-events-none absolute w-56 h-56 sm:w-64 sm:h-64 rounded-full border border-dashed opacity-25 sp-slow-spin"
-            style={{ borderColor: niche.accent }}
+            style={{ borderColor: theme.accent }}
           />
 
-          {/* Orbiting REAL product photos from this vendor's catalog */}
+          {/* Orbiting REAL product photos */}
           {showShowcase &&
             orbitProducts.map((item, idx) => {
               const slot = orbitSlots[idx];
@@ -536,9 +455,9 @@ const StorefrontPreloader = ({
                     <div
                       className="w-11 h-11 rounded-2xl backdrop-blur-md flex items-center justify-center border shadow-xl sp-orbit-float"
                       style={{
-                        backgroundColor: niche.pillBg,
-                        borderColor: niche.pillBorder,
-                        color: niche.accent,
+                        backgroundColor: theme.pillBg,
+                        borderColor: theme.pillBorder,
+                        color: theme.accent,
                         '--float-delay': `calc(${item.delay} + 0.6s)`,
                         '--float-dur': `${3 + idx * 0.25}s`,
                       }}
@@ -553,7 +472,7 @@ const StorefrontPreloader = ({
           {showShowcase && (
             <div
               className="pointer-events-none absolute w-28 h-28 rounded-full border-2 sp-ripple"
-              style={{ borderColor: niche.accent }}
+              style={{ borderColor: theme.accent }}
             />
           )}
 
@@ -565,7 +484,7 @@ const StorefrontPreloader = ({
                 cy="70"
                 r={RING_RADIUS}
                 fill="none"
-                stroke="rgba(255,255,255,0.12)"
+                stroke="rgba(255,255,255,0.14)"
                 strokeWidth="4"
               />
               <circle
@@ -573,7 +492,7 @@ const StorefrontPreloader = ({
                 cy="70"
                 r={RING_RADIUS}
                 fill="none"
-                stroke={niche.accent}
+                stroke={theme.accent}
                 strokeWidth="4"
                 strokeLinecap="round"
                 strokeDasharray={RING_CIRCUMFERENCE}
@@ -589,7 +508,7 @@ const StorefrontPreloader = ({
               }`}
             >
               {!showShowcase ? (
-                <Store className="w-10 h-10 text-emerald-200/90" />
+                <Store className="w-10 h-10 text-white/85" />
               ) : hasLogo ? (
                 <img
                   src={store.logo.url}
@@ -600,9 +519,9 @@ const StorefrontPreloader = ({
               ) : (
                 <div
                   className="w-full h-full flex flex-col items-center justify-center gap-0.5"
-                  style={{ background: niche.bg }}
+                  style={{ background: bgGradient }}
                 >
-                  <NicheIcon className="w-7 h-7" style={{ color: niche.accent }} />
+                  <NicheIcon className="w-7 h-7" style={{ color: theme.accent }} />
                   <span className="text-lg font-black tracking-tight text-white">
                     {getInitials(storeName)}
                   </span>
@@ -613,7 +532,7 @@ const StorefrontPreloader = ({
             {showShowcase && (
               <div
                 className="sp-badge-pop absolute bottom-3 right-3 sm:bottom-3.5 sm:right-3.5 w-8 h-8 rounded-full flex items-center justify-center shadow-lg border-2 border-white"
-                style={{ backgroundColor: niche.accent, color: niche.accentDark }}
+                style={{ backgroundColor: theme.accent, color: theme.accentContrast }}
                 title={niche.label}
               >
                 <NicheIcon className="w-4 h-4 stroke-[2.5]" />
@@ -625,18 +544,18 @@ const StorefrontPreloader = ({
         {/* Store Name, Location & Real Categories */}
         {!showShowcase ? (
           <div className="mt-2 space-y-2">
-            <p className="text-sm font-bold tracking-wide text-emerald-100/90">
+            <p className="text-sm font-bold tracking-wide text-white/90">
               Opening storefront…
             </p>
             <div className="flex items-center justify-center gap-1.5">
-              <span className="w-1.5 h-1.5 rounded-full bg-[#25D366] animate-bounce" />
+              <span className="w-1.5 h-1.5 rounded-full animate-bounce" style={{ backgroundColor: theme.accent }} />
               <span
-                className="w-1.5 h-1.5 rounded-full bg-[#25D366] animate-bounce"
-                style={{ animationDelay: '0.15s' }}
+                className="w-1.5 h-1.5 rounded-full animate-bounce"
+                style={{ backgroundColor: theme.accent, animationDelay: '0.15s' }}
               />
               <span
-                className="w-1.5 h-1.5 rounded-full bg-[#25D366] animate-bounce"
-                style={{ animationDelay: '0.3s' }}
+                className="w-1.5 h-1.5 rounded-full animate-bounce"
+                style={{ backgroundColor: theme.accent, animationDelay: '0.3s' }}
               />
             </div>
           </div>
@@ -653,8 +572,8 @@ const StorefrontPreloader = ({
                     key={cat}
                     className="text-[11px] font-bold px-2.5 py-1 rounded-full border backdrop-blur-sm text-white"
                     style={{
-                      backgroundColor: niche.pillBg,
-                      borderColor: niche.pillBorder,
+                      backgroundColor: theme.pillBg,
+                      borderColor: theme.pillBorder,
                     }}
                   >
                     {cat}
@@ -664,24 +583,24 @@ const StorefrontPreloader = ({
                 <span
                   className="text-[11px] font-bold px-3 py-1 rounded-full border backdrop-blur-sm text-white inline-flex items-center gap-1.5"
                   style={{
-                    backgroundColor: niche.pillBg,
-                    borderColor: niche.pillBorder,
+                    backgroundColor: theme.pillBg,
+                    borderColor: theme.pillBorder,
                   }}
                 >
-                  <NicheIcon className="w-3 h-3" style={{ color: niche.accent }} />
+                  <NicheIcon className="w-3 h-3" style={{ color: theme.accent }} />
                   {niche.label}
                 </span>
               )}
               {place && (
                 <span className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-white/10 border border-white/15 text-white/85 inline-flex items-center gap-1">
-                  <MapPin className="w-3 h-3" style={{ color: niche.accent }} />
+                  <MapPin className="w-3 h-3" style={{ color: theme.accent }} />
                   {place}
                 </span>
               )}
             </div>
 
             <p className="text-xs sm:text-sm font-medium text-white/75 flex items-center justify-center gap-1.5">
-              <CheckCheck className="w-4 h-4" style={{ color: niche.accent }} />
+              <CheckCheck className="w-4 h-4" style={{ color: theme.accent }} />
               <span>{niche.tagline}</span>
             </p>
           </div>
@@ -692,7 +611,7 @@ const StorefrontPreloader = ({
       <div className="absolute bottom-7 left-1/2 -translate-x-1/2 flex items-center gap-1 text-[11px] font-bold tracking-wide text-white/45">
         <span>Powered by</span>
         <span className="text-white/80">
-          Vendira<span style={{ color: niche.accent }}>.</span>
+          Vendira<span style={{ color: theme.accent }}>.</span>
         </span>
       </div>
 
