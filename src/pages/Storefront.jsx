@@ -18,12 +18,15 @@ import api from '../api/axios';
 import { formatMoney } from '../utils/money';
 import { normalizeWhatsapp, buildWhatsAppUrl } from '../utils/whatsapp';
 import { videoPoster } from '../utils/video';
+import { lockScroll, unlockScroll } from '../utils/scrollLock';
 import WhatsAppButton from '../components/WhatsAppButton';
 import StoreLocation from '../components/StoreLocation';
 import ImageLightbox from '../components/ImageLightbox';
 import ProductVideo from '../components/ProductVideo';
 import SocialFooter from '../components/SocialFooter';
 import StorefrontPreloader from '../components/StorefrontPreloader';
+
+const MODAL_LOCK_KEY = 'product-modal';
 
 const getOptions = (value) => {
   if (Array.isArray(value)) return value.map((v) => String(v).trim()).filter(Boolean);
@@ -36,11 +39,14 @@ const getCategoryName = (cat) => {
   return typeof cat === 'object' ? (cat.name || 'Uncategorized') : 'Uncategorized';
 };
 
-const averageRating = (reviews = []) =>
-  reviews.length ? reviews.reduce((sum, r) => sum + r.rating, 0) / reviews.length : 0;
+const averageRating = (reviews) => {
+  const list = Array.isArray(reviews) ? reviews : [];
+  return list.length ? list.reduce((sum, r) => sum + (Number(r.rating) || 0), 0) / list.length : 0;
+};
 
 // Count a product view once per browser session, so reopening the modal doesn't inflate stats
 const recordViewOnce = (productId) => {
+  if (!productId) return;
   const key = `vendira_viewed_${productId}`;
   try {
     if (sessionStorage.getItem(key)) return;
@@ -51,6 +57,24 @@ const recordViewOnce = (productId) => {
   api.post(`/products/${productId}/view`).catch(() => {});
 };
 
+const ProductThumb = ({ src, alt }) => {
+  const [failed, setFailed] = useState(false);
+
+  if (!src || failed) {
+    return <ShoppingBag className="w-10 h-10 sm:w-12 sm:h-12 text-gray-300" />;
+  }
+
+  return (
+    <img
+      src={src}
+      alt={alt}
+      loading="lazy"
+      onError={() => setFailed(true)}
+      className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+    />
+  );
+};
+
 const Storefront = () => {
   const { storeSlug } = useParams();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -59,16 +83,18 @@ const Storefront = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [preloaderDone, setPreloaderDone] = useState(false);
+  const [storeLogoFailed, setStoreLogoFailed] = useState(false);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All');
 
   const [selectedProduct, setSelectedProduct] = useState(null);
   const [selectedVariations, setSelectedVariations] = useState({});
-  const [activeImage, setActiveImage] = useState(0); // position in the gallery: photos first, then the video
+  const [activeImage, setActiveImage] = useState(0); // photos first, then video
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [linkNotice, setLinkNotice] = useState('');
   const handledLink = useRef(null);
+  const modalScrollRef = useRef(null);
 
   // Lets the product sheet's Escape handler know the full-screen viewer is open,
   // so Escape closes only the viewer and not the sheet behind it
@@ -87,12 +113,15 @@ const Storefront = () => {
   }, []);
 
   useEffect(() => {
-    // Reset cleanly when navigating from one vendor store to another
+    let active = true;
+
+    window.scrollTo(0, 0);
     setStore(null);
     setProducts([]);
     setLoading(true);
     setError('');
     setPreloaderDone(false);
+    setStoreLogoFailed(false);
     setSearchQuery('');
     setSelectedCategory('All');
     setSelectedProduct(null);
@@ -103,20 +132,37 @@ const Storefront = () => {
     const fetchStorefrontData = async () => {
       try {
         const storeRes = await api.get(`/stores/slug/${storeSlug}`);
-        const storeData = storeRes.data.data.store;
+        const storeData = storeRes.data?.data?.store;
+        if (!active) return;
+
+        if (!storeData?._id) {
+          setError('Store not found or is currently unavailable.');
+          return;
+        }
         setStore(storeData);
 
-        const productsRes = await api.get(`/products/store/${storeData._id}`);
-        setProducts(productsRes.data.data.products || []);
+        try {
+          const productsRes = await api.get(`/products/store/${storeData._id}`);
+          if (!active) return;
+          setProducts(Array.isArray(productsRes.data?.data?.products) ? productsRes.data.data.products : []);
+        } catch {
+          // Keep the storefront usable even if the products request hiccups
+          if (active) setProducts([]);
+        }
       } catch (err) {
+        if (!active) return;
         setError(err.response?.data?.error || 'Store not found or is currently unavailable.');
       } finally {
-        setLoading(false);
+        if (active) setLoading(false);
       }
     };
 
     if (storeSlug) fetchStorefrontData();
     else setLoading(false);
+
+    return () => {
+      active = false;
+    };
   }, [storeSlug]);
 
   const productLink = (product) => `${window.location.origin}/store/${store?.slug || storeSlug}?product=${product._id}`;
@@ -138,6 +184,8 @@ const Storefront = () => {
 
     if (updateUrl) setSearchParams({ product: product._id }, { replace: true });
     recordViewOnce(product._id);
+
+    if (modalScrollRef.current) modalScrollRef.current.scrollTop = 0;
   };
 
   const handleCloseModal = () => {
@@ -163,18 +211,22 @@ const Storefront = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loading, preloaderDone, store, products, searchParams]);
 
-  // Modal: Escape closes it and the page behind stops scrolling
+  // Modal: Escape closes it and scrollLock safely freezes the background page
   useEffect(() => {
-    if (!selectedProduct) return;
+    if (!selectedProduct) {
+      unlockScroll(MODAL_LOCK_KEY);
+      return;
+    }
+
     const onKeyDown = (e) => {
       if (e.key === 'Escape' && !lightboxOpenRef.current) handleCloseModal();
     };
     document.addEventListener('keydown', onKeyDown);
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    lockScroll(MODAL_LOCK_KEY);
+
     return () => {
       document.removeEventListener('keydown', onKeyDown);
-      document.body.style.overflow = previousOverflow;
+      unlockScroll(MODAL_LOCK_KEY);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedProduct]);
@@ -185,6 +237,7 @@ const Storefront = () => {
 
   const handleSubmitFeedback = async (e) => {
     e.preventDefault();
+    if (!selectedProduct) return;
     setSubmittingFeedback(true);
     setFeedbackMsg({ type: '', text: '' });
 
@@ -194,13 +247,15 @@ const Storefront = () => {
         rating: Number(feedbackData.rating),
       });
 
-      const newReview = res.data.data.review;
-      const updatedProduct = {
-        ...selectedProduct,
-        reviews: [...(selectedProduct.reviews || []), newReview],
-      };
-      setSelectedProduct(updatedProduct);
-      setProducts((prev) => prev.map((p) => (p._id === updatedProduct._id ? updatedProduct : p)));
+      const newReview = res.data?.data?.review;
+      if (newReview) {
+        const updatedProduct = {
+          ...selectedProduct,
+          reviews: [...(selectedProduct.reviews || []), newReview],
+        };
+        setSelectedProduct(updatedProduct);
+        setProducts((prev) => prev.map((p) => (p._id === updatedProduct._id ? updatedProduct : p)));
+      }
 
       setFeedbackMsg({ type: 'success', text: 'Thank you for your feedback!' });
       setFeedbackData({ customerName: '', rating: 5, comment: '' });
@@ -216,7 +271,10 @@ const Storefront = () => {
 
   const renderStars = (rating) =>
     [...Array(5)].map((_, index) => (
-      <Star key={index} className={`w-4 h-4 ${index < Math.round(rating) ? 'text-yellow-400 fill-yellow-400' : 'text-gray-300'}`} />
+      <Star
+        key={index}
+        className={`w-4 h-4 ${index < Math.round(rating) ? 'text-yellow-400 fill-yellow-400' : 'text-gray-300'}`}
+      />
     ));
 
   const categories = useMemo(() => {
@@ -228,7 +286,8 @@ const Storefront = () => {
     const q = searchQuery.trim().toLowerCase();
     return products.filter((p) => {
       const catName = getCategoryName(p.category);
-      const matchesSearch = !q || p.name.toLowerCase().includes(q) || catName.toLowerCase().includes(q);
+      const matchesSearch =
+        !q || (p.name || '').toLowerCase().includes(q) || catName.toLowerCase().includes(q);
       const matchesCategory = selectedCategory === 'All' || catName === selectedCategory;
       return matchesSearch && matchesCategory;
     });
@@ -246,14 +305,14 @@ const Storefront = () => {
   }
 
   // Gallery: photos first, then the product video (if there is one) as the last item
-  const modalImages = selectedProduct?.images || [];
+  const modalImages = Array.isArray(selectedProduct?.images) ? selectedProduct.images : [];
   const modalVideoUrl = selectedProduct?.video?.url || '';
   const videoIndex = modalVideoUrl ? modalImages.length : -1;
   const mediaCount = modalImages.length + (modalVideoUrl ? 1 : 0);
   const currentMedia = Math.min(activeImage, Math.max(mediaCount - 1, 0));
   const showingVideo = Boolean(modalVideoUrl) && currentMedia === videoIndex;
 
-  const modalReviews = selectedProduct?.reviews || [];
+  const modalReviews = Array.isArray(selectedProduct?.reviews) ? selectedProduct.reviews : [];
   const modalAverage = averageRating(modalReviews);
 
   const storeName = store?.name || store?.businessName || '';
@@ -269,9 +328,9 @@ const Storefront = () => {
     : null;
 
   return (
-    <div className="min-h-screen min-h-[100dvh] flex flex-col bg-[#F8FAFC] font-sans relative overflow-x-hidden">
+    <div className="min-h-screen min-h-[100dvh] flex flex-col bg-[#F8FAFC] font-sans relative overflow-x-clip">
 
-      {/* VENDOR-AWARE PRELOADER (stays mounted across loading -> showcase -> exit) */}
+      {/* VENDOR-AWARE PRELOADER */}
       <StorefrontPreloader
         key={storeSlug}
         storeSlug={storeSlug}
@@ -304,7 +363,16 @@ const Storefront = () => {
             <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 relative -mt-14 sm:-mt-24">
               <div className="bg-white rounded-3xl shadow-lg p-5 sm:p-8 flex flex-col sm:flex-row items-center sm:items-start text-center sm:text-left gap-4 sm:gap-6 border border-gray-100">
                 <div className="w-20 h-20 sm:w-32 sm:h-32 rounded-2xl bg-gray-50 border-4 border-white shadow-sm flex-shrink-0 flex items-center justify-center overflow-hidden z-10">
-                  {store.logo?.url ? <img src={store.logo.url} alt={storeName} className="w-full h-full object-cover" /> : <StoreIcon className="w-10 h-10 sm:w-12 sm:h-12 text-gray-300" />}
+                  {store.logo?.url && !storeLogoFailed ? (
+                    <img
+                      src={store.logo.url}
+                      alt={storeName}
+                      onError={() => setStoreLogoFailed(true)}
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <StoreIcon className="w-10 h-10 sm:w-12 sm:h-12 text-gray-300" />
+                  )}
                 </div>
                 <div className="flex-1 min-w-0 sm:mt-4 z-10">
                   <h1 className="text-xl sm:text-3xl font-black text-gray-900 break-words">{storeName}</h1>
@@ -319,11 +387,18 @@ const Storefront = () => {
                 </div>
                 <div className="sm:mt-6 sm:ml-auto w-full sm:w-auto z-10">
                   {contactUrl ? (
-                    <a href={contactUrl} target="_blank" rel="noopener noreferrer" className="w-full sm:w-auto flex items-center justify-center px-6 py-3.5 bg-gray-900 hover:bg-gray-800 text-white font-bold rounded-xl shadow-sm transition-colors">
+                    <a
+                      href={contactUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="w-full sm:w-auto flex items-center justify-center px-6 py-3.5 bg-gray-900 hover:bg-gray-800 text-white font-bold rounded-xl shadow-sm transition-colors"
+                    >
                       <MessageCircle className="w-5 h-5 mr-2 text-[#25D366]" /> Contact Seller
                     </a>
                   ) : (
-                    <p className="text-xs text-gray-400 bg-gray-50 border border-dashed border-gray-200 rounded-xl px-4 py-3">WhatsApp not available for this store yet</p>
+                    <p className="text-xs text-gray-400 bg-gray-50 border border-dashed border-gray-200 rounded-xl px-4 py-3">
+                      WhatsApp not available for this store yet
+                    </p>
                   )}
                 </div>
               </div>
@@ -337,34 +412,51 @@ const Storefront = () => {
               <div role="status" className="mb-5 flex items-start gap-3 bg-amber-50 border border-amber-200 rounded-xl p-3.5">
                 <AlertCircle className="w-5 h-5 text-amber-600 flex-shrink-0 mt-0.5" />
                 <p className="text-sm text-amber-900 flex-1">{linkNotice}</p>
-                <button onClick={() => setLinkNotice('')} aria-label="Dismiss" className="text-amber-700 hover:text-amber-900"><X className="w-4 h-4" /></button>
+                <button onClick={() => setLinkNotice('')} aria-label="Dismiss" className="text-amber-700 hover:text-amber-900">
+                  <X className="w-4 h-4" />
+                </button>
               </div>
             )}
 
-            {/* Address, directions and map: only for stores with a physical shop.
-                Online-only stores already show their city in the header. */}
             {hasPhysicalShop && <StoreLocation store={store} />}
 
             <div className="flex flex-col sm:flex-row sm:items-center justify-between mb-5 sm:mb-6 gap-3 sm:gap-4">
               <div className="flex items-center flex-wrap gap-y-2">
                 <ShoppingBag className="w-5 h-5 sm:w-6 sm:h-6 text-[#128C7E] mr-2" />
                 <h2 className="text-lg sm:text-2xl font-bold text-gray-900">Available Products</h2>
-                <span className="ml-3 bg-emerald-100 text-[#128C7E] text-xs font-bold px-2.5 py-1 rounded-full whitespace-nowrap">{filteredProducts.length} Items</span>
+                <span className="ml-3 bg-emerald-100 text-[#128C7E] text-xs font-bold px-2.5 py-1 rounded-full whitespace-nowrap">
+                  {filteredProducts.length} Items
+                </span>
               </div>
               <div className="relative w-full sm:w-72">
-                <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none"><Search className="h-4 w-4 text-gray-400" /></div>
+                <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+                  <Search className="h-4 w-4 text-gray-400" />
+                </div>
                 <input
                   type="search"
                   placeholder="Search products..."
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  className="w-full pl-10 pr-4 py-2.5 border border-gray-200 rounded-xl focus:ring-2 focus:ring-[#25D366] text-base sm:text-sm"
+                  className="w-full pl-10 pr-9 py-2.5 border border-gray-200 rounded-xl focus:ring-2 focus:ring-[#25D366] text-base sm:text-sm"
                 />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    aria-label="Clear search"
+                    className="absolute inset-y-0 right-0 pr-3 flex items-center text-gray-400 hover:text-gray-600"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                )}
               </div>
             </div>
 
             {categories.length > 2 && (
-              <div className="flex overflow-x-auto pb-3 mb-3 gap-2 -mx-4 px-4 sm:mx-0 sm:px-0" style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}>
+              <div
+                className="flex overflow-x-auto pb-3 mb-3 gap-2 -mx-4 px-4 sm:mx-0 sm:px-0"
+                style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
+              >
                 {categories.map((cat) => (
                   <button
                     key={cat}
@@ -386,17 +478,29 @@ const Storefront = () => {
                 <Search className="w-12 h-12 text-gray-300 mx-auto mb-3" />
                 <h3 className="text-lg font-bold text-gray-900">{products.length === 0 ? 'No products yet' : 'No products found'}</h3>
                 <p className="text-gray-500 text-sm sm:text-base">
-                  {products.length === 0 ? 'This store is still adding its products. Please check back soon.' : 'Try adjusting your search or selecting a different category.'}
+                  {products.length === 0
+                    ? 'This store is still adding its products. Please check back soon.'
+                    : 'Try adjusting your search or selecting a different category.'}
                 </p>
               </div>
             ) : (
               <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-6">
                 {filteredProducts.map((p) => (
-                  <div key={p._id} onClick={() => handleOpenProduct(p)} className="bg-white rounded-2xl overflow-hidden shadow-sm hover:shadow-lg transition-all group border border-gray-100 flex flex-col cursor-pointer min-w-0">
+                  <div
+                    key={p._id}
+                    onClick={() => handleOpenProduct(p)}
+                    className="bg-white rounded-2xl overflow-hidden shadow-sm hover:shadow-lg transition-all group border border-gray-100 flex flex-col cursor-pointer min-w-0"
+                  >
                     <div className="aspect-square bg-gray-50 relative overflow-hidden flex items-center justify-center">
-                      {p.images?.length > 0 ? <img src={p.images[0].url} alt={p.name} loading="lazy" className="w-full h-full object-cover group-hover:scale-105 transition-transform" /> : <ShoppingBag className="w-10 h-10 sm:w-12 sm:h-12 text-gray-300" />}
+                      <ProductThumb
+                        key={p.images?.[0]?.url || 'no-img'}
+                        src={p.images?.[0]?.url}
+                        alt={p.name}
+                      />
                       {p.status === 'limited' && (
-                        <span className="absolute top-2 left-2 bg-amber-500 text-white text-[10px] font-bold px-2 py-1 rounded-full">Limited stock</span>
+                        <span className="absolute top-2 left-2 bg-amber-500 text-white text-[10px] font-bold px-2 py-1 rounded-full">
+                          Limited stock
+                        </span>
                       )}
                       {p.video?.url && (
                         <span className="absolute top-2 right-2 bg-black/60 text-white p-1.5 rounded-full" title="Has a video">
@@ -419,7 +523,9 @@ const Storefront = () => {
 
                       <div className="mt-auto pt-2 flex items-center justify-between gap-2 border-t border-gray-50">
                         <p className="text-base sm:text-lg font-black text-[#128C7E] truncate">{money(p.price)}</p>
-                        <div className="hidden sm:block bg-gray-50 p-1.5 rounded-lg text-gray-400 group-hover:bg-[#25D366] group-hover:text-white transition-colors flex-shrink-0"><ChevronRight className="w-4 h-4" /></div>
+                        <div className="hidden sm:block bg-gray-50 p-1.5 rounded-lg text-gray-400 group-hover:bg-[#25D366] group-hover:text-white transition-colors flex-shrink-0">
+                          <ChevronRight className="w-4 h-4" />
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -428,26 +534,37 @@ const Storefront = () => {
             )}
           </div>
 
-          {/* FOOTER: social links. Renders nothing when the vendor hasn't added any. */}
           <SocialFooter links={store.socialLinks} storeName={storeName} />
         </>
       )}
 
       {/* PRODUCT MODAL: bottom sheet on phones, centered two-column dialog from md up */}
       {selectedProduct && store && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-6" role="dialog" aria-modal="true" aria-label={selectedProduct.name}>
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-6 overscroll-contain"
+          role="dialog"
+          aria-modal="true"
+          aria-label={selectedProduct.name}
+        >
           <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={handleCloseModal}></div>
 
-          <div className="relative bg-white w-full sm:max-w-4xl rounded-t-3xl sm:rounded-3xl shadow-2xl max-h-[92dvh] sm:max-h-[90dvh] flex flex-col">
-            <button onClick={handleCloseModal} aria-label="Close" className="absolute top-3 right-3 z-20 bg-white/90 text-gray-800 p-2 rounded-full shadow-md hover:bg-gray-100">
+          <div className="relative bg-white w-full sm:max-w-4xl rounded-t-3xl sm:rounded-3xl shadow-2xl max-h-[92dvh] sm:max-h-[90dvh] flex flex-col overflow-hidden">
+            <button
+              onClick={handleCloseModal}
+              aria-label="Close"
+              className="absolute top-3 right-3 z-20 bg-white/90 text-gray-800 p-2 rounded-full shadow-md hover:bg-gray-100"
+            >
               <X className="w-5 h-5" />
             </button>
 
-            <div className="flex flex-col md:flex-row flex-1 min-h-0 overflow-y-auto md:overflow-hidden rounded-t-3xl sm:rounded-3xl">
+            <div
+              ref={modalScrollRef}
+              className="flex flex-col md:flex-row flex-1 min-h-0 overflow-y-auto overflow-x-hidden md:overflow-hidden overscroll-contain"
+            >
 
               {/* Gallery: photos, then the video */}
-              <div className="w-full md:w-1/2 bg-gray-50 flex flex-col flex-shrink-0 md:overflow-hidden">
-                <div className="h-64 sm:h-80 md:h-auto md:flex-1 md:min-h-[24rem] flex items-center justify-center overflow-hidden">
+              <div className="w-full md:w-1/2 bg-gray-50 flex flex-col flex-shrink-0 md:min-h-0 md:overflow-hidden">
+                <div className="h-64 sm:h-80 md:h-auto md:flex-1 md:min-h-[20rem] flex items-center justify-center overflow-hidden">
                   {mediaCount === 0 ? (
                     <ShoppingBag className="w-20 h-20 text-gray-300" />
                   ) : showingVideo ? (
@@ -478,7 +595,7 @@ const Storefront = () => {
                 </div>
 
                 {mediaCount > 1 && (
-                  <div className="flex gap-2 p-3 overflow-x-auto bg-white border-t border-gray-100">
+                  <div className="flex gap-2 p-3 overflow-x-auto bg-white border-t border-gray-100 flex-shrink-0">
                     {modalImages.map((img, i) => (
                       <button
                         key={img.public_id || i}
@@ -514,11 +631,13 @@ const Storefront = () => {
               </div>
 
               {/* Details */}
-              <div className="w-full md:w-1/2 p-5 sm:p-8 pb-[max(1.5rem,env(safe-area-inset-bottom))] md:overflow-y-auto flex flex-col bg-white min-w-0">
+              <div className="w-full md:w-1/2 p-5 sm:p-8 pb-[max(1.5rem,env(safe-area-inset-bottom))] md:min-h-0 md:overflow-y-auto overscroll-contain flex flex-col bg-white min-w-0">
                 <span className="text-xs font-bold text-[#128C7E] uppercase tracking-wider mb-2 block">
                   {getCategoryName(selectedProduct.category)}
                 </span>
-                <h2 className="text-xl sm:text-2xl font-black text-gray-900 leading-tight mb-2 break-words">{selectedProduct.name}</h2>
+                <h2 className="text-xl sm:text-2xl font-black text-gray-900 leading-tight mb-2 break-words">
+                  {selectedProduct.name}
+                </h2>
 
                 {modalReviews.length > 0 && (
                   <div className="flex items-center gap-2 mb-2">
@@ -532,7 +651,9 @@ const Storefront = () => {
                 {selectedProduct.description && (
                   <div className="mb-5 sm:mb-6">
                     <h4 className="text-sm font-bold text-gray-900 mb-2">Description</h4>
-                    <p className="text-gray-600 text-sm leading-relaxed whitespace-pre-line break-words">{selectedProduct.description}</p>
+                    <p className="text-gray-600 text-sm leading-relaxed whitespace-pre-line break-words">
+                      {selectedProduct.description}
+                    </p>
                   </div>
                 )}
 
@@ -546,7 +667,15 @@ const Storefront = () => {
                           <h4 className="text-sm font-bold text-gray-900 mb-2">{attr.name}</h4>
                           <div className="flex flex-wrap gap-2">
                             {options.map((opt, i) => (
-                              <button key={i} onClick={() => updateVariation(attr.name, opt)} className={`px-4 py-2.5 sm:py-2 text-sm font-semibold rounded-xl border transition-all ${selectedVariations[attr.name] === opt ? 'bg-[#128C7E] border-[#128C7E] text-white' : 'bg-white border-gray-200 text-gray-700 hover:border-[#128C7E]'}`}>
+                              <button
+                                key={i}
+                                onClick={() => updateVariation(attr.name, opt)}
+                                className={`px-4 py-2.5 sm:py-2 text-sm font-semibold rounded-xl border transition-all ${
+                                  selectedVariations[attr.name] === opt
+                                    ? 'bg-[#128C7E] border-[#128C7E] text-white'
+                                    : 'bg-white border-gray-200 text-gray-700 hover:border-[#128C7E]'
+                                }`}
+                              >
                                 {opt}
                               </button>
                             ))}
@@ -557,8 +686,8 @@ const Storefront = () => {
                   </div>
                 )}
 
-                {/* On phones this bar stays pinned to the bottom of the sheet so the button is always in reach */}
-                <div className="sticky bottom-0 z-10 -mx-5 sm:-mx-8 px-5 sm:px-8 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] bg-white/95 backdrop-blur border-t border-gray-100 shadow-[0_-6px_12px_-8px_rgba(0,0,0,0.15)] mb-5 md:static md:mx-0 md:px-0 md:pt-0 md:pb-0 md:border-0 md:shadow-none md:bg-transparent md:backdrop-blur-none md:mb-8">
+                {/* Sticky bottom CTA on phones */}
+                <div className="sticky bottom-0 z-10 -mx-5 sm:-mx-8 px-5 sm:px-8 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] bg-white/95 backdrop-blur border-t border-gray-100 shadow-[0_-6px_12px_-8px_rgba(0,0,0,0.15)] mb-6 md:static md:mx-0 md:px-0 md:pt-0 md:pb-0 md:border-0 md:shadow-none md:bg-transparent md:backdrop-blur-none md:mb-8">
                   <WhatsAppButton
                     store={store}
                     product={selectedProduct}
@@ -585,7 +714,6 @@ const Storefront = () => {
                           </div>
                           <p className="text-gray-600 text-sm break-words">{rev.comment}</p>
 
-                          {/* The seller's reply, directly under the review */}
                           {rev.reply?.message && (
                             <div className="mt-3 ml-2 sm:ml-4 pl-3 border-l-2 border-[#25D366] bg-white rounded-r-lg py-2 pr-3">
                               <p className="text-xs font-bold text-[#128C7E] flex items-center">
@@ -608,10 +736,23 @@ const Storefront = () => {
                     )}
 
                     <form onSubmit={handleSubmitFeedback} className="space-y-3">
-                      <input type="text" placeholder="Your Name" required maxLength={60} autoComplete="name" value={feedbackData.customerName} onChange={(e) => setFeedbackData({ ...feedbackData, customerName: e.target.value })} className="w-full px-3 py-2.5 sm:py-2 border border-gray-300 rounded-lg text-base sm:text-sm focus:ring-[#25D366]" />
+                      <input
+                        type="text"
+                        placeholder="Your Name"
+                        required
+                        maxLength={60}
+                        autoComplete="name"
+                        value={feedbackData.customerName}
+                        onChange={(e) => setFeedbackData({ ...feedbackData, customerName: e.target.value })}
+                        className="w-full px-3 py-2.5 sm:py-2 border border-gray-300 rounded-lg text-base sm:text-sm focus:ring-[#25D366]"
+                      />
                       <div className="flex items-center gap-2">
                         <span className="text-sm text-gray-600 font-medium flex-shrink-0">Rating:</span>
-                        <select value={feedbackData.rating} onChange={(e) => setFeedbackData({ ...feedbackData, rating: Number(e.target.value) })} className="flex-1 sm:flex-none min-w-0 px-2 py-2 sm:py-1 border border-gray-300 rounded-lg text-base sm:text-sm bg-white">
+                        <select
+                          value={feedbackData.rating}
+                          onChange={(e) => setFeedbackData({ ...feedbackData, rating: Number(e.target.value) })}
+                          className="flex-1 sm:flex-none min-w-0 px-2 py-2 sm:py-1 border border-gray-300 rounded-lg text-base sm:text-sm bg-white"
+                        >
                           <option value={5}>5 Stars - Excellent</option>
                           <option value={4}>4 Stars - Very Good</option>
                           <option value={3}>3 Stars - Good</option>
@@ -619,8 +760,20 @@ const Storefront = () => {
                           <option value={1}>1 Star - Poor</option>
                         </select>
                       </div>
-                      <textarea placeholder="Write your review here..." required rows="3" maxLength={1000} value={feedbackData.comment} onChange={(e) => setFeedbackData({ ...feedbackData, comment: e.target.value })} className="w-full px-3 py-2.5 sm:py-2 border border-gray-300 rounded-lg text-base sm:text-sm focus:ring-[#25D366]" />
-                      <button type="submit" disabled={submittingFeedback} className="w-full py-3 sm:py-2 bg-gray-900 text-white rounded-lg font-bold text-sm hover:bg-gray-800 disabled:opacity-70">
+                      <textarea
+                        placeholder="Write your review here..."
+                        required
+                        rows="3"
+                        maxLength={1000}
+                        value={feedbackData.comment}
+                        onChange={(e) => setFeedbackData({ ...feedbackData, comment: e.target.value })}
+                        className="w-full px-3 py-2.5 sm:py-2 border border-gray-300 rounded-lg text-base sm:text-sm focus:ring-[#25D366]"
+                      />
+                      <button
+                        type="submit"
+                        disabled={submittingFeedback}
+                        className="w-full py-3 sm:py-2 bg-gray-900 text-white rounded-lg font-bold text-sm hover:bg-gray-800 disabled:opacity-70"
+                      >
                         {submittingFeedback ? 'Submitting...' : 'Submit Review'}
                       </button>
                     </form>
@@ -633,7 +786,7 @@ const Storefront = () => {
         </div>
       )}
 
-      {/* FULL-SCREEN PHOTO VIEWER: sits above the product sheet (photos only, not the video) */}
+      {/* FULL-SCREEN PHOTO VIEWER */}
       {selectedProduct && lightboxOpen && modalImages.length > 0 && (
         <ImageLightbox
           images={modalImages}
