@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import {
-  Package, Plus, Trash2, Image as ImageIcon, AlertCircle, CheckCircle,
+  Package, Plus, Minus, Trash2, Image as ImageIcon, AlertCircle, CheckCircle,
   UploadCloud, Video, Tags, X, Pencil, Save, Store,
 } from 'lucide-react';
 import api from '../../api/axios';
@@ -11,13 +11,14 @@ const MAX_IMAGES = 5;
 const MAX_PICK_MB = 15;
 const UPLOAD_TIMEOUT_MS = 180000;
 
-const EMPTY_FORM = { name: '', price: '', category: '', description: '', status: 'available' };
+const EMPTY_FORM = { name: '', price: '', stock: '', category: '', description: '', status: 'available' };
 const EMPTY_ATTRS = [{ name: '', value: '' }];
 
 const STATUS_OPTIONS = [
   { value: 'available', label: 'In stock' },
   { value: 'limited', label: 'Limited stock' },
-  { value: 'out_of_stock', label: 'Out of stock (hidden from store)' },
+  { value: 'out_of_stock', label: 'Out of stock (watermarked & locked)' },
+  { value: 'sold_out', label: 'Sold out (watermarked & locked)' },
   { value: 'hidden', label: 'Hidden from store' },
 ];
 
@@ -41,6 +42,28 @@ const getCategoryName = (cat) => {
 const getCategoryId = (cat) => {
   if (!cat) return '';
   return typeof cat === 'object' ? cat._id || '' : cat;
+};
+
+const getStockInfo = (product) => {
+  const raw = product?.stock;
+  const hasValue = raw !== null && raw !== undefined && String(raw).trim() !== '';
+  const parsed = hasValue ? Number(raw) : NaN;
+  const tracksStock = hasValue && Number.isFinite(parsed);
+  const count = tracksStock ? Math.max(0, Math.floor(parsed)) : null;
+  const outOfStock =
+    (tracksStock && count === 0) ||
+    product?.status === 'out_of_stock' ||
+    product?.status === 'sold_out';
+  return { tracksStock, count, outOfStock };
+};
+
+const parseStockInput = (raw) => {
+  const trimmed = String(raw ?? '').trim();
+  if (trimmed === '') return { valid: true, value: '' };
+  if (!/^\d+$/.test(trimmed)) {
+    return { valid: false, error: 'Stock quantity must be a whole number of 0 or more.' };
+  }
+  return { valid: true, value: String(Number(trimmed)) };
 };
 
 // Shrinks a photo in the browser so uploads are fast on slow mobile data
@@ -101,6 +124,10 @@ const ProductManager = () => {
   const [editingId, setEditingId] = useState(null);
   const [formData, setFormData] = useState(EMPTY_FORM);
   const [attributes, setAttributes] = useState(EMPTY_ATTRS);
+
+  // Quick inventory stock controls
+  const [updatingStockId, setUpdatingStockId] = useState(null);
+  const [quickStockEdit, setQuickStockEdit] = useState(null); // { id, value }
 
   // Media: photos already saved on the product, plus new ones picked in this session
   const [existingImages, setExistingImages] = useState([]);
@@ -189,6 +216,7 @@ const ProductManager = () => {
     setFormData({
       name: product.name || '',
       price: String(product.price ?? ''),
+      stock: product.stock !== null && product.stock !== undefined ? String(product.stock) : '',
       category: getCategoryId(product.category),
       description: product.description || '',
       status: STATUS_OPTIONS.some((s) => s.value === product.status) ? product.status : 'available',
@@ -208,7 +236,34 @@ const ProductManager = () => {
     setTimeout(() => formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50);
   };
 
-  const handleChange = (e) => setFormData({ ...formData, [e.target.name]: e.target.value });
+  const handleChange = (e) => {
+    const { name, value } = e.target;
+    setFormData((prev) => {
+      const next = { ...prev, [name]: value };
+
+      if (name === 'stock') {
+        const trimmed = value.trim();
+        if (/^\d+$/.test(trimmed) && prev.status !== 'hidden') {
+          const num = Number(trimmed);
+          if (num === 0 && prev.status !== 'sold_out') {
+            next.status = 'out_of_stock';
+          } else if (num > 0 && (prev.status === 'out_of_stock' || prev.status === 'sold_out')) {
+            next.status = 'available';
+          }
+        }
+      } else if (name === 'status') {
+        if (
+          (value === 'out_of_stock' || value === 'sold_out') &&
+          prev.stock.trim() !== '' &&
+          Number(prev.stock) > 0
+        ) {
+          next.stock = '0';
+        }
+      }
+
+      return next;
+    });
+  };
 
   const handleAttributeChange = (index, field, value) =>
     setAttributes((prev) => prev.map((attr, i) => (i === index ? { ...attr, [field]: value } : attr)));
@@ -261,6 +316,12 @@ const ProductManager = () => {
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (preparing) return;
+
+    const stockCheck = parseStockInput(formData.stock);
+    if (!stockCheck.valid) {
+      return showMessage('error', stockCheck.error);
+    }
+
     setSubmitting(true);
     setProgress(0);
     setMessage({ type: '', text: '' });
@@ -268,6 +329,7 @@ const ProductManager = () => {
     const body = new FormData();
     body.append('name', formData.name.trim());
     body.append('price', formData.price);
+    body.append('stock', stockCheck.value);
     body.append('category', formData.category);
     body.append('description', formData.description.trim());
 
@@ -318,12 +380,50 @@ const ProductManager = () => {
     }
   };
 
+  const handleQuickStockUpdate = async (product, rawStockValue) => {
+    if (updatingStockId === product._id) return;
+
+    const stockCheck = parseStockInput(rawStockValue);
+    if (!stockCheck.valid) {
+      return showMessage('error', stockCheck.error);
+    }
+
+    setUpdatingStockId(product._id);
+    setMessage({ type: '', text: '' });
+
+    const body = new FormData();
+    body.append('stock', stockCheck.value);
+
+    try {
+      const res = await api.put(`/products/${product._id}`, body);
+      const updated = res.data?.data?.product;
+      if (updated) {
+        setProducts((prev) => prev.map((p) => (p._id === updated._id ? updated : p)));
+        if (editingId === updated._id) {
+          setFormData((prev) => ({
+            ...prev,
+            stock: updated.stock !== null && updated.stock !== undefined ? String(updated.stock) : '',
+            status: STATUS_OPTIONS.some((s) => s.value === updated.status) ? updated.status : prev.status,
+          }));
+        }
+      } else {
+        fetchInitialData();
+      }
+      setQuickStockEdit(null);
+    } catch (error) {
+      showMessage('error', describeError(error, 'Failed to update stock'));
+    } finally {
+      setUpdatingStockId(null);
+    }
+  };
+
   const handleDelete = async (product) => {
     if (!window.confirm(`Delete "${product.name}"? This cannot be undone.`)) return;
     try {
       await api.delete(`/products/${product._id}`);
       setProducts((prev) => prev.filter((p) => p._id !== product._id));
       if (editingId === product._id) resetForm();
+      if (quickStockEdit?.id === product._id) setQuickStockEdit(null);
     } catch (error) {
       showMessage('error', describeError(error, 'Failed to delete product'));
     }
@@ -351,7 +451,7 @@ const ProductManager = () => {
           <Package className="w-6 h-6 mr-2 text-[#128C7E] flex-shrink-0" /> Product Catalogue
         </h2>
         <p className="text-gray-500 mt-1 text-sm sm:text-base">
-          Upload photos, videos, and set custom variations for your inventory.
+          Upload photos, videos, manage stock quantities, and set custom variations for your inventory.
         </p>
       </div>
 
@@ -401,7 +501,7 @@ const ProductManager = () => {
             )}
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-5 sm:gap-6">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-5 sm:gap-6">
             <div>
               <label htmlFor="name" className="block text-sm font-semibold text-gray-700 mb-1">Product Name</label>
               <input id="name" type="text" name="name" required value={formData.name} onChange={handleChange} className={inputClass} placeholder="e.g. Designer Sneakers" />
@@ -409,6 +509,26 @@ const ProductManager = () => {
             <div>
               <label htmlFor="price" className="block text-sm font-semibold text-gray-700 mb-1">{`Base Price (${currency})`}</label>
               <input id="price" type="number" inputMode="decimal" name="price" required min="0" value={formData.price} onChange={handleChange} className={inputClass} placeholder="15000" />
+            </div>
+            <div>
+              <label htmlFor="stock" className="block text-sm font-semibold text-gray-700 mb-1">
+                Quantity in Stock <span className="text-gray-400 font-normal">(Optional)</span>
+              </label>
+              <input
+                id="stock"
+                type="number"
+                inputMode="numeric"
+                name="stock"
+                min="0"
+                step="1"
+                value={formData.stock}
+                onChange={handleChange}
+                className={inputClass}
+                placeholder="Blank = unlimited"
+              />
+              <p className="text-[11px] text-gray-500 mt-1">
+                Set to <strong>0</strong> to watermark as OUT OF STOCK &amp; lock clicks.
+              </p>
             </div>
           </div>
 
@@ -598,6 +718,10 @@ const ProductManager = () => {
             {products.map((p) => {
               const status = STATUS_STYLES[p.status] || { label: 'Unavailable', cls: 'bg-red-50 text-red-600' };
               const beingEdited = p._id === editingId;
+              const { tracksStock, count, outOfStock } = getStockInfo(p);
+              const isBusyStock = updatingStockId === p._id;
+              const isQuickSetting = quickStockEdit?.id === p._id;
+
               return (
                 <div
                   key={p._id}
@@ -608,18 +732,121 @@ const ProductManager = () => {
                   <div>
                     <div className="h-44 sm:h-48 bg-gray-50 rounded-xl mb-4 flex items-center justify-center overflow-hidden border border-gray-50 relative">
                       {p.images?.length > 0 ? (
-                        <img src={p.images[0].url} alt={p.name} loading="lazy" className="w-full h-full object-cover" />
+                        <img
+                          src={p.images[0].url}
+                          alt={p.name}
+                          loading="lazy"
+                          className={`w-full h-full object-cover ${outOfStock ? 'grayscale-[55%] opacity-70' : ''}`}
+                        />
                       ) : (
                         <ImageIcon className="w-10 h-10 text-gray-300" />
                       )}
+
+                      {outOfStock && (
+                        <div className="absolute inset-0 flex items-center justify-center bg-gray-900/35 pointer-events-none select-none">
+                          <span className="-rotate-12 border-2 border-white/90 bg-red-600/90 text-white text-[10px] font-black uppercase tracking-widest px-3 py-1 rounded-md shadow-lg whitespace-nowrap">
+                            Out of Stock
+                          </span>
+                        </div>
+                      )}
+
                       {p.video?.url && (
                         <span className="absolute bottom-2 right-2 bg-black/60 text-white p-1.5 rounded-lg backdrop-blur-sm">
                           <Video className="w-4 h-4" />
                         </span>
                       )}
                     </div>
+
                     <h4 className="font-bold text-gray-900 truncate" title={p.name}>{p.name}</h4>
                     <p className="text-[#128C7E] font-black mt-1 text-lg">{money(p.price)}</p>
+
+                    {/* Quick Stock Controls */}
+                    <div className="mt-3 flex items-center justify-between gap-2 bg-gray-50 border border-gray-100 rounded-xl px-3 py-2">
+                      {tracksStock ? (
+                        <>
+                          <span className={`text-xs font-bold ${
+                            count === 0 ? 'text-red-600' : count <= 5 ? 'text-amber-600' : 'text-gray-600'
+                          }`}>
+                            {count === 0 ? 'Out of stock' : count <= 5 ? `Low: ${count}` : 'In stock'}
+                          </span>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={isBusyStock || count === 0}
+                              onClick={() => handleQuickStockUpdate(p, String(count - 1))}
+                              aria-label={`Decrease stock for ${p.name}`}
+                              className="w-7 h-7 flex items-center justify-center rounded-lg bg-white border border-gray-200 text-gray-700 hover:border-[#128C7E] hover:text-[#128C7E] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                            >
+                              <Minus className="w-3.5 h-3.5" />
+                            </button>
+                            <span
+                              className={`min-w-[2rem] text-center text-sm font-black tabular-nums ${
+                                count === 0 ? 'text-red-600' : count <= 5 ? 'text-amber-600' : 'text-gray-900'
+                              }`}
+                            >
+                              {isBusyStock ? '…' : count}
+                            </span>
+                            <button
+                              type="button"
+                              disabled={isBusyStock}
+                              onClick={() => handleQuickStockUpdate(p, String(count + 1))}
+                              aria-label={`Increase stock for ${p.name}`}
+                              className="w-7 h-7 flex items-center justify-center rounded-lg bg-white border border-gray-200 text-gray-700 hover:border-[#128C7E] hover:text-[#128C7E] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </>
+                      ) : isQuickSetting ? (
+                        <form
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            handleQuickStockUpdate(p, quickStockEdit.value);
+                          }}
+                          className="flex items-center gap-1.5 w-full"
+                        >
+                          <input
+                            type="number"
+                            inputMode="numeric"
+                            min="0"
+                            step="1"
+                            autoFocus
+                            placeholder="Qty"
+                            aria-label={`Set stock quantity for ${p.name}`}
+                            value={quickStockEdit.value}
+                            onChange={(e) => setQuickStockEdit({ id: p._id, value: e.target.value })}
+                            className="w-full min-w-0 px-2.5 py-1 text-sm bg-white border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#25D366]"
+                          />
+                          <button
+                            type="submit"
+                            disabled={isBusyStock}
+                            className="px-2.5 py-1 text-xs font-bold bg-[#128C7E] text-white rounded-lg hover:bg-[#075E54] disabled:opacity-50 flex-shrink-0"
+                          >
+                            {isBusyStock ? '…' : 'Save'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setQuickStockEdit(null)}
+                            aria-label="Cancel setting quantity"
+                            className="p-1 text-gray-400 hover:text-gray-600 flex-shrink-0"
+                          >
+                            <X className="w-4 h-4" />
+                          </button>
+                        </form>
+                      ) : (
+                        <>
+                          <span className="text-xs font-semibold text-gray-500">Stock: Unlimited</span>
+                          <button
+                            type="button"
+                            onClick={() => setQuickStockEdit({ id: p._id, value: '' })}
+                            className="text-xs font-bold text-[#128C7E] hover:text-[#075E54] px-2 py-1 rounded-lg hover:bg-emerald-50 transition-colors"
+                          >
+                            Set qty
+                          </button>
+                        </>
+                      )}
+                    </div>
+
                     <div className="flex flex-wrap gap-2 mt-3">
                       <span className="text-[10px] bg-gray-100 text-gray-600 px-2 py-1 rounded-md font-semibold truncate max-w-full">
                         {getCategoryName(p.category)}
