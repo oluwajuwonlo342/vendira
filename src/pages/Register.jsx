@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Store, ArrowRight, CheckCircle, AlertCircle, Eye, EyeOff } from 'lucide-react';
 import api from '../api/axios';
+import VendiraPreloader from '../components/VendiraPreloader';
 
 // text-base on phones stops iOS Safari zooming into focused inputs; text-sm from sm up
 const inputClass =
@@ -17,33 +18,37 @@ const Register = () => {
   const handleChange = (e) => {
     setFormData({ ...formData, [e.target.name]: e.target.value });
   };
-const handleSubmit = async (e) => {
-  e.preventDefault();
-  setError('');
-  setLoading(true);
 
-  try {
-    const response = await api.post('/auth/register', {
-      name: formData.name.trim(),
-      email: formData.email.trim(),
-      phone: formData.phone.trim(),
-      password: formData.password,
-    });
-    localStorage.setItem('vendira_token', response.data.token);
-    navigate('/dashboard/setup'); // changed from '/dashboard'
-  } catch (err) {
-    if (!err.response) {
-      setError('Cannot reach the server. Check your connection and try again.');
-    } else {
-      setError(err.response.data?.error || err.response.data?.message || 'Something went wrong. Please try again.');
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setError('');
+    setLoading(true);
+
+    try {
+      const response = await api.post('/auth/register', {
+        name: formData.name.trim(),
+        email: formData.email.trim(),
+        phone: formData.phone.trim(),
+        password: formData.password,
+      });
+      localStorage.setItem('vendira_token', response.data.token);
+      navigate('/dashboard/setup'); // changed from '/dashboard'
+    } catch (err) {
+      if (!err.response) {
+        setError('Cannot reach the server. Check your connection and try again.');
+      } else {
+        setError(err.response.data?.error || err.response.data?.message || 'Something went wrong. Please try again.');
+      }
+    } finally {
+      setLoading(false);
     }
-  } finally {
-    setLoading(false);
-  }
-};
+  };
 
   return (
     <div className="min-h-screen min-h-[100dvh] bg-[#F4FBF7] flex flex-col justify-center px-4 py-8 sm:px-6 sm:py-12 lg:px-8 font-sans">
+      {/* PRELOADER */}
+      <VendiraPreloader oncePerSession={true} />
+
       <div className="mx-auto w-full max-w-md text-center">
         <Link to="/" className="inline-flex items-center text-2xl sm:text-3xl font-black tracking-tight text-[#128C7E]">
           <Store className="w-7 h-7 sm:w-8 sm:h-8 mr-2 text-[#25D366]" />
