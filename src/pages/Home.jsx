@@ -14,6 +14,7 @@ import {
   Menu,
   X,
 } from 'lucide-react';
+import VendiraPreloader from '../components/VendiraPreloader';
 
 const Home = () => {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -21,6 +22,9 @@ const Home = () => {
 
   return (
     <div className="flex flex-col min-h-screen bg-[#F4FBF7] text-gray-900 font-sans overflow-x-hidden">
+
+      {/* PRELOADER */}
+      <VendiraPreloader oncePerSession={true} />
 
       {/* PROMO BANNER */}
       <div className="bg-[#075E54] text-white py-2 px-4 text-center text-xs md:text-sm font-medium flex items-center justify-center gap-2">
