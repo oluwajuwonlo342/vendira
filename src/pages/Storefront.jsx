@@ -39,6 +39,16 @@ const getCategoryName = (cat) => {
   return typeof cat === 'object' ? (cat.name || 'Uncategorized') : 'Uncategorized';
 };
 
+const getProductStock = (product) => {
+  const raw = product?.quantity;
+  const hasValue = raw !== null && raw !== undefined && String(raw).trim() !== '';
+  const parsed = hasValue ? Number(raw) : NaN;
+  const tracksStock = hasValue && Number.isFinite(parsed);
+  const count = tracksStock ? Math.max(0, Math.floor(parsed)) : null;
+  const outOfStock = (tracksStock && count === 0) || product?.status === 'out_of_stock';
+  return { tracksStock, count, outOfStock };
+};
+
 const averageRating = (reviews) => {
   const list = Array.isArray(reviews) ? reviews : [];
   return list.length ? list.reduce((sum, r) => sum + (Number(r.rating) || 0), 0) / list.length : 0;
@@ -57,11 +67,15 @@ const recordViewOnce = (productId) => {
   api.post(`/products/${productId}/view`).catch(() => {});
 };
 
-const ProductThumb = ({ src, alt }) => {
+const ProductThumb = ({ src, alt, outOfStock = false }) => {
   const [failed, setFailed] = useState(false);
 
   if (!src || failed) {
-    return <ShoppingBag className="w-10 h-10 sm:w-12 sm:h-12 text-gray-300" />;
+    return (
+      <ShoppingBag
+        className={`w-10 h-10 sm:w-12 sm:h-12 ${outOfStock ? 'text-gray-300/70' : 'text-gray-300'}`}
+      />
+    );
   }
 
   return (
@@ -70,7 +84,9 @@ const ProductThumb = ({ src, alt }) => {
       alt={alt}
       loading="lazy"
       onError={() => setFailed(true)}
-      className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+      className={`w-full h-full object-cover transition-transform ${
+        outOfStock ? 'grayscale-[55%] opacity-70' : 'group-hover:scale-105'
+      }`}
     />
   );
 };
@@ -146,7 +162,6 @@ const Storefront = () => {
           if (!active) return;
           setProducts(Array.isArray(productsRes.data?.data?.products) ? productsRes.data.data.products : []);
         } catch {
-          // Keep the storefront usable even if the products request hiccups
           if (active) setProducts([]);
         }
       } catch (err) {
@@ -168,6 +183,8 @@ const Storefront = () => {
   const productLink = (product) => `${window.location.origin}/store/${store?.slug || storeSlug}?product=${product._id}`;
 
   const handleOpenProduct = (product, { updateUrl = true } = {}) => {
+    if (!product || getProductStock(product).outOfStock) return;
+
     handledLink.current = product._id;
     setSelectedProduct(product);
     setActiveImage(0);
@@ -202,7 +219,10 @@ const Storefront = () => {
     handledLink.current = wanted;
 
     const match = products.find((p) => p._id === wanted);
-    if (match) {
+    if (match && getProductStock(match).outOfStock) {
+      setLinkNotice(`"${match.name}" is currently out of stock, but you can browse the rest of this store.`);
+      setSearchParams({}, { replace: true });
+    } else if (match) {
       handleOpenProduct(match, { updateUrl: false });
     } else {
       setLinkNotice("That product isn't available any more, but you can browse the rest of this store.");
@@ -293,7 +313,6 @@ const Storefront = () => {
     });
   }, [products, searchQuery, selectedCategory]);
 
-  // If the store fails to load or doesn't exist, show error immediately without preloader showcase
   if (!loading && (error || !store)) {
     return (
       <div className="min-h-screen min-h-[100dvh] flex flex-col items-center justify-center text-center px-4">
@@ -314,6 +333,9 @@ const Storefront = () => {
 
   const modalReviews = Array.isArray(selectedProduct?.reviews) ? selectedProduct.reviews : [];
   const modalAverage = averageRating(modalReviews);
+  const modalStock = selectedProduct
+    ? getProductStock(selectedProduct)
+    : { tracksStock: false, count: null, outOfStock: false };
 
   const storeName = store?.name || store?.businessName || '';
   const place = [store?.location?.city, store?.location?.state].filter(Boolean).join(', ');
@@ -485,51 +507,96 @@ const Storefront = () => {
               </div>
             ) : (
               <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-6">
-                {filteredProducts.map((p) => (
-                  <div
-                    key={p._id}
-                    onClick={() => handleOpenProduct(p)}
-                    className="bg-white rounded-2xl overflow-hidden shadow-sm hover:shadow-lg transition-all group border border-gray-100 flex flex-col cursor-pointer min-w-0"
-                  >
-                    <div className="aspect-square bg-gray-50 relative overflow-hidden flex items-center justify-center">
-                      <ProductThumb
-                        key={p.images?.[0]?.url || 'no-img'}
-                        src={p.images?.[0]?.url}
-                        alt={p.name}
-                      />
-                      {p.status === 'limited' && (
-                        <span className="absolute top-2 left-2 bg-amber-500 text-white text-[10px] font-bold px-2 py-1 rounded-full">
-                          Limited stock
-                        </span>
-                      )}
-                      {p.video?.url && (
-                        <span className="absolute top-2 right-2 bg-black/60 text-white p-1.5 rounded-full" title="Has a video">
-                          <Play className="w-3 h-3 fill-white" />
-                          <span className="sr-only">Has a video</span>
-                        </span>
-                      )}
-                    </div>
-                    <div className="p-3 sm:p-5 flex flex-col flex-1 min-w-0">
-                      <h3 className="font-semibold text-gray-900 text-sm sm:text-base leading-tight mb-1 truncate">{p.name}</h3>
+                {filteredProducts.map((p) => {
+                  const { tracksStock, count, outOfStock } = getProductStock(p);
 
-                      {p.reviews?.length > 0 && (
-                        <div className="flex items-center mb-2">
-                          <Star className="w-3 h-3 text-yellow-400 fill-yellow-400 mr-1" />
-                          <span className="text-xs text-gray-500 font-medium">
-                            {averageRating(p.reviews).toFixed(1)} ({p.reviews.length})
+                  return (
+                    <div
+                      key={p._id}
+                      role={outOfStock ? undefined : 'button'}
+                      tabIndex={outOfStock ? undefined : 0}
+                      aria-disabled={outOfStock || undefined}
+                      aria-label={outOfStock ? `${p.name} - Out of stock` : p.name}
+                      onClick={outOfStock ? undefined : () => handleOpenProduct(p)}
+                      onKeyDown={
+                        outOfStock
+                          ? undefined
+                          : (e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                handleOpenProduct(p);
+                              }
+                            }
+                      }
+                      className={`bg-white rounded-2xl overflow-hidden shadow-sm border border-gray-100 flex flex-col min-w-0 transition-all ${
+                        outOfStock
+                          ? 'cursor-not-allowed select-none'
+                          : 'hover:shadow-lg group cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#25D366]'
+                      }`}
+                    >
+                      <div className="aspect-square bg-gray-50 relative overflow-hidden flex items-center justify-center">
+                        <ProductThumb
+                          key={p.images?.[0]?.url || 'no-img'}
+                          src={p.images?.[0]?.url}
+                          alt={p.name}
+                          outOfStock={outOfStock}
+                        />
+
+                        {/* OUT OF STOCK watermark */}
+                        {outOfStock && (
+                          <div className="absolute inset-0 z-10 flex items-center justify-center bg-gray-900/35 pointer-events-none select-none">
+                            <span className="-rotate-12 border-2 border-white/90 bg-red-600/90 text-white text-[10px] sm:text-xs font-black uppercase tracking-widest px-2.5 sm:px-3.5 py-1 rounded-md shadow-lg whitespace-nowrap">
+                              Out of Stock
+                            </span>
+                          </div>
+                        )}
+
+                        {!outOfStock && (p.status === 'limited' || (tracksStock && count <= 5)) && (
+                          <span className="absolute top-2 left-2 bg-amber-500 text-white text-[10px] font-bold px-2 py-1 rounded-full">
+                            {tracksStock && count <= 5 ? `Only ${count} left` : 'Limited stock'}
                           </span>
-                        </div>
-                      )}
+                        )}
 
-                      <div className="mt-auto pt-2 flex items-center justify-between gap-2 border-t border-gray-50">
-                        <p className="text-base sm:text-lg font-black text-[#128C7E] truncate">{money(p.price)}</p>
-                        <div className="hidden sm:block bg-gray-50 p-1.5 rounded-lg text-gray-400 group-hover:bg-[#25D366] group-hover:text-white transition-colors flex-shrink-0">
-                          <ChevronRight className="w-4 h-4" />
+                        {!outOfStock && p.video?.url && (
+                          <span className="absolute top-2 right-2 bg-black/60 text-white p-1.5 rounded-full" title="Has a video">
+                            <Play className="w-3 h-3 fill-white" />
+                            <span className="sr-only">Has a video</span>
+                          </span>
+                        )}
+                      </div>
+
+                      <div className={`p-3 sm:p-5 flex flex-col flex-1 min-w-0 ${outOfStock ? 'opacity-70' : ''}`}>
+                        <h3 className={`font-semibold text-sm sm:text-base leading-tight mb-1 truncate ${outOfStock ? 'text-gray-500' : 'text-gray-900'}`}>
+                          {p.name}
+                        </h3>
+
+                        {p.reviews?.length > 0 && (
+                          <div className="flex items-center mb-2">
+                            <Star className={`w-3 h-3 mr-1 ${outOfStock ? 'text-gray-300 fill-gray-300' : 'text-yellow-400 fill-yellow-400'}`} />
+                            <span className="text-xs text-gray-500 font-medium">
+                              {averageRating(p.reviews).toFixed(1)} ({p.reviews.length})
+                            </span>
+                          </div>
+                        )}
+
+                        <div className="mt-auto pt-2 flex items-center justify-between gap-2 border-t border-gray-50">
+                          <p className={`text-base sm:text-lg font-black truncate ${outOfStock ? 'text-gray-400' : 'text-[#128C7E]'}`}>
+                            {money(p.price)}
+                          </p>
+                          {outOfStock ? (
+                            <span className="text-[10px] sm:text-xs font-bold text-red-500 uppercase tracking-wide flex-shrink-0">
+                              Sold out
+                            </span>
+                          ) : (
+                            <div className="hidden sm:block bg-gray-50 p-1.5 rounded-lg text-gray-400 group-hover:bg-[#25D366] group-hover:text-white transition-colors flex-shrink-0">
+                              <ChevronRight className="w-4 h-4" />
+                            </div>
+                          )}
                         </div>
                       </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
@@ -646,7 +713,25 @@ const Storefront = () => {
                   </div>
                 )}
 
-                <p className="text-2xl sm:text-3xl font-black text-[#128C7E] mb-5 sm:mb-6">{money(selectedProduct.price)}</p>
+                <p className={`text-2xl sm:text-3xl font-black text-[#128C7E] ${modalStock.tracksStock ? 'mb-2' : 'mb-5 sm:mb-6'}`}>
+                  {money(selectedProduct.price)}
+                </p>
+
+                {modalStock.tracksStock && (
+                  <div className="mb-5 sm:mb-6">
+                    <span
+                      className={`inline-flex items-center text-xs font-bold px-2.5 py-1 rounded-full ${
+                        modalStock.count <= 5
+                          ? 'bg-amber-50 text-amber-700 border border-amber-200'
+                          : 'bg-emerald-50 text-[#128C7E] border border-emerald-200'
+                      }`}
+                    >
+                      {modalStock.count <= 5
+                        ? `Only ${modalStock.count} left in stock`
+                        : `${modalStock.count} in stock`}
+                    </span>
+                  </div>
+                )}
 
                 {selectedProduct.description && (
                   <div className="mb-5 sm:mb-6">
