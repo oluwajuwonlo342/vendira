@@ -18,8 +18,10 @@ import EmptyState from '../../components/EmptyState';
 import { CURRENCIES } from '../../utils/money';
 import { normalizeWhatsapp, buildWhatsAppUrl, WHATSAPP_HELP } from '../../utils/whatsapp';
 import { suggestSlugs } from '../../utils/slug';
+import { DEFAULT_BRAND_COLOR, resolveBrandColor } from '../../utils/brandTheme';
 import LocationFields from '../../components/LocationFields';
 import ShortLinkCard from '../../components/ShortLinkCard';
+import BrandColorPicker from '../../components/BrandColorPicker';
 
 const MAX_PICK_MB = 15; // reject only absurdly large originals; everything else is shrunk first
 const UPLOAD_TIMEOUT_MS = 120000;
@@ -118,6 +120,7 @@ const StoreManager = () => {
     whatsappNumber: '',
     currency: 'NGN',
     whatsappCta: 'order',
+    brandColor: DEFAULT_BRAND_COLOR,
     state: '',
     city: '',
     address: '',
@@ -167,6 +170,7 @@ const StoreManager = () => {
             whatsappNumber: store.whatsappNumber || '',
             currency: store.currency || 'NGN',
             whatsappCta: store.whatsappCta || 'order',
+            brandColor: resolveBrandColor(store.brandColor),
             state: store.location?.state || '',
             city: store.location?.city || '',
             address: store.location?.address || '',
@@ -266,6 +270,7 @@ const StoreManager = () => {
     submitData.append('whatsappNumber', formData.whatsappNumber.trim());
     submitData.append('currency', formData.currency);
     submitData.append('whatsappCta', formData.whatsappCta);
+    submitData.append('brandColor', resolveBrandColor(formData.brandColor));
     if (logoFile) submitData.append('logo', logoFile);
     if (coverFile) submitData.append('coverImage', coverFile);
     submitData.append('state', (formData.state || '').trim());
@@ -328,6 +333,7 @@ const StoreManager = () => {
           whatsappNumber: saved.whatsappNumber || prev.whatsappNumber,
           currency: saved.currency || prev.currency,
           whatsappCta: saved.whatsappCta || prev.whatsappCta,
+          brandColor: saved.brandColor ? resolveBrandColor(saved.brandColor) : prev.brandColor,
           state: saved.location?.state ?? prev.state,
           city: saved.location?.city ?? prev.city,
           address: saved.location?.address ?? prev.address,
@@ -498,7 +504,7 @@ const StoreManager = () => {
         </div>
       )}
 
-     <ShortLinkCard storeName={formData.name} />
+      <ShortLinkCard storeName={formData.name} />
 
       <form
         onSubmit={handleSubmit}
@@ -568,6 +574,15 @@ const StoreManager = () => {
           </div>
         </div>
 
+        {/* Brand Color */}
+        <div className="pb-6 border-b border-gray-100">
+          <BrandColorPicker
+            value={formData.brandColor}
+            onChange={(hex) => setFormData((prev) => ({ ...prev, brandColor: hex }))}
+            storeName={formData.name}
+          />
+        </div>
+
         {/* Name + slug */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5 sm:gap-6">
           <div>
@@ -620,6 +635,7 @@ const StoreManager = () => {
             )}
           </div>
         </div>
+
         {/* WhatsApp number */}
         <div>
           <label htmlFor="whatsappNumber" className="block text-sm font-semibold text-gray-700 mb-1">WhatsApp Number for Orders</label>
