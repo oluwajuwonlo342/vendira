@@ -13,12 +13,56 @@ import {
   TrendingUp,
   Menu,
   X,
+  Users,
+  Zap,
+  ShieldCheck,
+  Mail,
+  Send,
+  CheckCircle2,
+  AlertCircle,
 } from 'lucide-react';
 import VendiraPreloader from '../components/VendiraPreloader';
 
 const Home = () => {
   const [menuOpen, setMenuOpen] = useState(false);
+  const [contactForm, setContactForm] = useState({ name: '', email: '', message: '' });
+  const [contactStatus, setContactStatus] = useState({ type: '', text: '' });
+
   const closeMenu = () => setMenuOpen(false);
+
+  // Configured via frontend/.env so no contact details are hardcoded
+  const supportEmail = import.meta.env.VITE_SUPPORT_EMAIL || '';
+  const supportWhatsapp = import.meta.env.VITE_SUPPORT_WHATSAPP || '';
+  const cleanWhatsapp = supportWhatsapp.replace(/\D/g, '');
+
+  const handleContactChange = (e) => {
+    const { name, value } = e.target;
+    setContactForm((prev) => ({ ...prev, [name]: value }));
+    if (contactStatus.text) setContactStatus({ type: '', text: '' });
+  };
+
+  const handleContactSubmit = (e) => {
+    e.preventDefault();
+
+    if (supportEmail) {
+      const subject = encodeURIComponent(`Vendira inquiry from ${contactForm.name}`);
+      const body = encodeURIComponent(
+        `Name: ${contactForm.name}\nEmail: ${contactForm.email}\n\n${contactForm.message}`
+      );
+      window.location.href = `mailto:${supportEmail}?subject=${subject}&body=${body}`;
+      setContactForm({ name: '', email: '', message: '' });
+      setContactStatus({
+        type: 'success',
+        text: 'Your email client has been opened with your message ready to send.',
+      });
+      return;
+    }
+
+    setContactStatus({
+      type: 'info',
+      text: 'Contact email is not configured yet. Set VITE_SUPPORT_EMAIL in your frontend .env file or connect this form to a backend endpoint.',
+    });
+  };
 
   return (
     <div className="flex flex-col min-h-screen bg-[#F4FBF7] text-gray-900 font-sans overflow-x-hidden">
@@ -41,9 +85,11 @@ const Home = () => {
           </Link>
 
           {/* Desktop links */}
-          <div className="hidden md:flex space-x-8 items-center font-semibold">
+          <div className="hidden md:flex space-x-5 lg:space-x-8 items-center font-semibold text-sm lg:text-base whitespace-nowrap">
+            <a href="#about" className="text-gray-600 hover:text-[#128C7E] transition">About</a>
             <a href="#how-it-works" className="text-gray-600 hover:text-[#128C7E] transition">How It Works</a>
             <a href="#features" className="text-gray-600 hover:text-[#128C7E] transition">Features</a>
+            <a href="#contact" className="text-gray-600 hover:text-[#128C7E] transition">Contact</a>
             <Link to="/login" className="text-gray-700 hover:text-[#128C7E] transition">Log in</Link>
             <Link to="/register" className="bg-[#128C7E] text-white px-5 py-2.5 rounded-full hover:bg-[#075E54] transition shadow-md hover:shadow-lg flex items-center">
               Start Free
@@ -69,8 +115,10 @@ const Home = () => {
 
         {menuOpen && (
           <div className="md:hidden border-t border-emerald-50 bg-white px-4 py-3 font-semibold">
-            <a href="#how-it-works" onClick={closeMenu} className="block py-3 text-gray-700">How It Works</a>
+            <a href="#about" onClick={closeMenu} className="block py-3 text-gray-700">About</a>
+            <a href="#how-it-works" onClick={closeMenu} className="block py-3 text-gray-700 border-t border-gray-50">How It Works</a>
             <a href="#features" onClick={closeMenu} className="block py-3 text-gray-700 border-t border-gray-50">Features</a>
+            <a href="#contact" onClick={closeMenu} className="block py-3 text-gray-700 border-t border-gray-50">Contact</a>
             <Link to="/login" onClick={closeMenu} className="block py-3 text-gray-700 border-t border-gray-50">Log in</Link>
           </div>
         )}
@@ -173,6 +221,56 @@ const Home = () => {
         </div>
       </header>
 
+      {/* ABOUT */}
+      <section id="about" className="scroll-mt-20 py-14 sm:py-20 bg-emerald-50/40 border-t border-emerald-50 px-4 sm:px-6">
+        <div className="max-w-7xl mx-auto grid lg:grid-cols-12 gap-10 lg:gap-12 items-center">
+          <div className="lg:col-span-6 space-y-4">
+            <span className="text-[#128C7E] font-extrabold text-xs sm:text-sm uppercase tracking-widest">About Vendira</span>
+            <h2 className="text-2xl sm:text-3xl md:text-5xl font-black text-gray-900 leading-tight">
+              Built for everyday vendors selling on WhatsApp.
+            </h2>
+            <p className="text-base sm:text-lg text-gray-600 leading-relaxed">
+              Vendira was built to fix a frustrating reality for social sellers: posting dozens of status photos every day and answering the same price and availability questions over and over.
+            </p>
+            <p className="text-sm sm:text-base text-gray-600 leading-relaxed">
+              Instead of forcing you to learn complicated e-commerce software, Vendira gives any business a clean, organized catalogue behind one shareable link—while keeping your customer conversations right inside WhatsApp where sales actually close.
+            </p>
+          </div>
+
+          <div className="lg:col-span-6 space-y-4">
+            <div className="bg-white p-5 rounded-2xl border border-emerald-100/70 shadow-sm flex items-start gap-4">
+              <div className="bg-emerald-100/60 text-[#128C7E] p-3 rounded-xl flex-shrink-0">
+                <Users className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="font-bold text-gray-900">Made for Social Sellers</h3>
+                <p className="text-sm text-gray-600 mt-1">Drop one link in your WhatsApp bio, Instagram, or TikTok so buyers browse everything in seconds.</p>
+              </div>
+            </div>
+
+            <div className="bg-white p-5 rounded-2xl border border-emerald-100/70 shadow-sm flex items-start gap-4">
+              <div className="bg-emerald-100/60 text-[#128C7E] p-3 rounded-xl flex-shrink-0">
+                <Zap className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="font-bold text-gray-900">Zero Technical Setup</h3>
+                <p className="text-sm text-gray-600 mt-1">Upload photos, organize categories, and add sizes or colors straight from your phone or laptop.</p>
+              </div>
+            </div>
+
+            <div className="bg-white p-5 rounded-2xl border border-emerald-100/70 shadow-sm flex items-start gap-4">
+              <div className="bg-emerald-100/60 text-[#128C7E] p-3 rounded-xl flex-shrink-0">
+                <ShieldCheck className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="font-bold text-gray-900">Clearer Buyer Trust</h3>
+                <p className="text-sm text-gray-600 mt-1">Upfront pricing and neat product listings turn casual status viewers into confident repeat buyers.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
       {/* HOW IT WORKS */}
       <section id="how-it-works" className="scroll-mt-20 py-14 sm:py-20 bg-white border-y border-emerald-50 px-4 sm:px-6">
         <div className="max-w-7xl mx-auto">
@@ -252,6 +350,139 @@ const Home = () => {
               <h4 className="text-lg font-bold mb-2 text-gray-900">Customer Confidence</h4>
               <p className="text-gray-600 text-sm leading-relaxed">A structured, polished store with prices publicly listed boosts buyer trust, reducing friction and securing more upfront sales.</p>
             </div>
+          </div>
+        </div>
+      </section>
+
+      {/* CONTACT */}
+      <section id="contact" className="scroll-mt-20 py-14 sm:py-20 bg-white border-t border-emerald-50 px-4 sm:px-6">
+        <div className="max-w-7xl mx-auto grid lg:grid-cols-12 gap-10 lg:gap-12 items-start">
+          <div className="lg:col-span-5 space-y-4">
+            <span className="text-[#128C7E] font-extrabold text-xs sm:text-sm uppercase tracking-widest">Contact Us</span>
+            <h2 className="text-2xl sm:text-3xl md:text-5xl font-black text-gray-900 leading-tight">
+              Need help setting up your shop?
+            </h2>
+            <p className="text-base text-gray-600 leading-relaxed">
+              Whether you have a question about store setup, want to report an issue, or just want to share feedback, reach out and we’ll be glad to help.
+            </p>
+
+            {(supportEmail || cleanWhatsapp) && (
+              <div className="pt-2 space-y-3">
+                {supportEmail && (
+                  <a
+                    href={`mailto:${supportEmail}`}
+                    className="flex items-center gap-3 p-4 rounded-2xl bg-[#F4FBF7] border border-emerald-100 hover:border-[#128C7E] transition-colors"
+                  >
+                    <div className="bg-emerald-100 text-[#128C7E] p-2.5 rounded-xl flex-shrink-0">
+                      <Mail className="w-5 h-5" />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold uppercase tracking-wider text-gray-500">Email Support</p>
+                      <p className="text-sm font-bold text-gray-900 truncate">{supportEmail}</p>
+                    </div>
+                  </a>
+                )}
+
+                {cleanWhatsapp && (
+                  <a
+                    href={`https://wa.me/${cleanWhatsapp}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex items-center gap-3 p-4 rounded-2xl bg-[#F4FBF7] border border-emerald-100 hover:border-[#25D366] transition-colors"
+                  >
+                    <div className="bg-emerald-100 text-[#128C7E] p-2.5 rounded-xl flex-shrink-0">
+                      <MessageSquare className="w-5 h-5" />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold uppercase tracking-wider text-gray-500">WhatsApp Chat</p>
+                      <p className="text-sm font-bold text-gray-900 truncate">{supportWhatsapp}</p>
+                    </div>
+                  </a>
+                )}
+              </div>
+            )}
+          </div>
+
+          <div className="lg:col-span-7">
+            <form
+              onSubmit={handleContactSubmit}
+              className="bg-[#F4FBF7] p-6 sm:p-8 rounded-3xl border border-emerald-100 shadow-sm space-y-5"
+            >
+              {contactStatus.text && (
+                <div
+                  className={`p-3.5 rounded-xl border text-sm font-medium flex items-start gap-2.5 ${
+                    contactStatus.type === 'success'
+                      ? 'bg-emerald-50 border-emerald-200 text-[#075E54]'
+                      : 'bg-amber-50 border-amber-200 text-amber-800'
+                  }`}
+                >
+                  {contactStatus.type === 'success' ? (
+                    <CheckCircle2 className="w-5 h-5 text-[#25D366] flex-shrink-0 mt-0.5" />
+                  ) : (
+                    <AlertCircle className="w-5 h-5 text-amber-600 flex-shrink-0 mt-0.5" />
+                  )}
+                  <span>{contactStatus.text}</span>
+                </div>
+              )}
+
+              <div className="grid sm:grid-cols-2 gap-4">
+                <div>
+                  <label htmlFor="contact-name" className="block text-sm font-bold text-gray-800 mb-1.5">
+                    Your Name
+                  </label>
+                  <input
+                    id="contact-name"
+                    type="text"
+                    name="name"
+                    required
+                    value={contactForm.name}
+                    onChange={handleContactChange}
+                    placeholder="Jane Doe"
+                    className="w-full px-4 py-3 bg-white border border-emerald-100 rounded-xl focus:ring-2 focus:ring-[#128C7E] focus:border-transparent outline-none text-sm transition"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="contact-email" className="block text-sm font-bold text-gray-800 mb-1.5">
+                    Email Address
+                  </label>
+                  <input
+                    id="contact-email"
+                    type="email"
+                    name="email"
+                    required
+                    value={contactForm.email}
+                    onChange={handleContactChange}
+                    placeholder="you@example.com"
+                    className="w-full px-4 py-3 bg-white border border-emerald-100 rounded-xl focus:ring-2 focus:ring-[#128C7E] focus:border-transparent outline-none text-sm transition"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label htmlFor="contact-message" className="block text-sm font-bold text-gray-800 mb-1.5">
+                  Message
+                </label>
+                <textarea
+                  id="contact-message"
+                  name="message"
+                  required
+                  rows={4}
+                  value={contactForm.message}
+                  onChange={handleContactChange}
+                  placeholder="Tell us how we can help..."
+                  className="w-full px-4 py-3 bg-white border border-emerald-100 rounded-xl focus:ring-2 focus:ring-[#128C7E] focus:border-transparent outline-none text-sm resize-none transition"
+                />
+              </div>
+
+              <button
+                type="submit"
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 bg-[#128C7E] hover:bg-[#075E54] text-white font-bold px-7 py-3.5 rounded-full transition shadow-md hover:shadow-lg cursor-pointer"
+              >
+                <Send className="w-4 h-4" />
+                <span>Send Message</span>
+              </button>
+            </form>
           </div>
         </div>
       </section>
