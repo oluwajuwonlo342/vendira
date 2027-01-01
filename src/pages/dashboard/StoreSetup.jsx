@@ -7,11 +7,14 @@ import {
 } from 'lucide-react';
 import api from '../../api/axios';
 import { compressImage, copyToClipboard } from '../../utils/helpers';
+import { resolveBrandColor } from '../../utils/brandTheme';
 import StorePreview from '../../components/StorePreview';
 import LocationFields from '../../components/LocationFields';
+import BrandColorPicker from '../../components/BrandColorPicker';
+
 const STEPS = [
   { n: 1, title: 'Store basics', hint: 'Your store name and WhatsApp number' },
-  { n: 2, title: 'Branding', hint: 'Logo and cover image' },
+  { n: 2, title: 'Branding', hint: 'Logo, cover image and brand color' },
   { n: 3, title: 'About your business', hint: 'Description, category and location' },
   { n: 4, title: 'Social links', hint: 'Optional: help customers find you' },
   { n: 5, title: 'Your first product', hint: 'Add something to sell' },
@@ -22,13 +25,6 @@ const BUSINESS_TYPES = [
   'Fashion & Clothing', 'Beauty & Cosmetics', 'Food & Drinks', 'Electronics & Gadgets',
   'Home & Furniture', 'Health & Wellness', 'Jewelry & Accessories', 'Books & Stationery',
   'Art & Crafts', 'Services', 'Other',
-];
-
-const NG_STATES = [
-  'Abia', 'Adamawa', 'Akwa Ibom', 'Anambra', 'Bauchi', 'Bayelsa', 'Benue', 'Borno', 'Cross River', 'Delta',
-  'Ebonyi', 'Edo', 'Ekiti', 'Enugu', 'FCT (Abuja)', 'Gombe', 'Imo', 'Jigawa', 'Kaduna', 'Kano', 'Katsina',
-  'Kebbi', 'Kogi', 'Kwara', 'Lagos', 'Nasarawa', 'Niger', 'Ogun', 'Ondo', 'Osun', 'Oyo', 'Plateau', 'Rivers',
-  'Sokoto', 'Taraba', 'Yobe', 'Zamfara',
 ];
 
 const EMPTY_PRODUCT = { name: '', price: '', description: '', category: '' };
@@ -48,6 +44,7 @@ const describe = (error, fallback = 'Something went wrong') => {
 const seedForm = (d) => ({
   name: d.store?.businessName || d.owner?.name || '',
   whatsappNumber: d.store?.whatsappNumber || d.owner?.phone || '',
+  brandColor: resolveBrandColor(d.store?.brandColor),
   description: d.store?.description || '',
   businessType: d.store?.businessType || '',
   state: d.store?.location?.state || '',
@@ -59,8 +56,7 @@ const seedForm = (d) => ({
   twitter: d.store?.socialLinks?.twitter || '',
   website: d.store?.socialLinks?.website || '',
   hasPhysicalStore: Boolean(d.store?.hasPhysicalStore),
-mapLink: d.store?.mapLink || '',
-
+  mapLink: d.store?.mapLink || '',
 });
 
 const Field = ({ id, label, hint, children }) => (
@@ -243,7 +239,11 @@ const StoreSetup = () => {
       }
       const d = res.data?.data;
       setData(d);
-      setForm((f) => ({ ...f, whatsappNumber: d.store?.whatsappNumber || f.whatsappNumber }));
+      setForm((f) => ({
+        ...f,
+        whatsappNumber: d.store?.whatsappNumber || f.whatsappNumber,
+        brandColor: d.store?.brandColor ? resolveBrandColor(d.store.brandColor) : f.brandColor,
+      }));
       return true;
     } catch (error) {
       console.error('Save step failed:', error.response?.status, error.response?.data);
@@ -310,25 +310,32 @@ const StoreSetup = () => {
       if (form.whatsappNumber.replace(/\D/g, '').length < 10) return showMessage('error', 'Enter a valid WhatsApp number, for example 08012345678.');
       if (await saveStore({ name: form.name, whatsappNumber: form.whatsappNumber })) next(2);
     } else if (step === 2) {
-      if (!logo.file && !cover.file) return next(3);
-      if (await saveStore({}, { logo: logo.file, coverImage: cover.file })) {
+      const colorChanged =
+        resolveBrandColor(form.brandColor) !== resolveBrandColor(data?.store?.brandColor);
+      if (!logo.file && !cover.file && !colorChanged) return next(3);
+      if (
+        await saveStore(
+          { brandColor: resolveBrandColor(form.brandColor) },
+          { logo: logo.file, coverImage: cover.file }
+        )
+      ) {
         setLogo({ file: null, preview: '' });
         setCover({ file: null, preview: '' });
         next(3);
       }
     } else if (step === 3) {
-if (form.hasPhysicalStore && !form.address.trim()) {
-  return showMessage('error', 'Add your shop address, or switch off "I have a physical shop".');
-}
-const ok = await saveStore({
-  description: form.description,
-  businessType: form.businessType,
-  state: form.state,
-  city: form.city,
-  address: form.address,
-  hasPhysicalStore: form.hasPhysicalStore,
-  mapLink: form.mapLink,
-});
+      if (form.hasPhysicalStore && !form.address.trim()) {
+        return showMessage('error', 'Add your shop address, or switch off "I have a physical shop".');
+      }
+      const ok = await saveStore({
+        description: form.description,
+        businessType: form.businessType,
+        state: form.state,
+        city: form.city,
+        address: form.address,
+        hasPhysicalStore: form.hasPhysicalStore,
+        mapLink: form.mapLink,
+      });
       if (ok) next(4);
     } else if (step === 4) {
       const ok = await saveStore({
@@ -375,6 +382,9 @@ const ok = await saveStore({
   const currentStep = STEPS[step - 1];
   const showProductForm = productCount === 0 || addingAnother;
   const setupComplete = isPublished && prog.percent === 100;
+  const step2Dirty =
+    Boolean(logo.file || cover.file) ||
+    resolveBrandColor(form.brandColor) !== resolveBrandColor(store?.brandColor);
 
   const blockers = checklist.filter((i) => i.required && i.key !== 'publish' && !i.done);
   const suggestions = checklist.filter((i) => !i.done && !i.optional && !i.required);
@@ -508,10 +518,17 @@ const ok = await saveStore({
               <div className="space-y-7">
                 <ImagePicker round label="Brand logo" hint="Square works best, around 500 x 500." src={logoSrc} onPick={(e) => pickSingle(e, setLogo, 800)} />
                 <ImagePicker label="Cover image" hint="A wide photo that shows what you sell." src={coverSrc} onPick={(e) => pickSingle(e, setCover, 1600)} />
+                <div className="pt-6 border-t border-gray-100">
+                  <BrandColorPicker
+                    value={form.brandColor}
+                    onChange={(hex) => setForm((f) => ({ ...f, brandColor: hex }))}
+                    storeName={form.name}
+                  />
+                </div>
               </div>
-              <p className="text-xs text-gray-400 mt-4">Photos are shrunk automatically so they upload quickly. You can add these later.</p>
+              <p className="text-xs text-gray-400 mt-4">Photos are shrunk automatically so they upload quickly. You can adjust any of these later in Store Settings.</p>
               <UploadBar />
-              <Footer primary={logo.file || cover.file ? 'Save and continue' : 'Continue'} onPrimary={() => submitStep()} />
+              <Footer primary={step2Dirty ? 'Save and continue' : 'Continue'} onPrimary={() => submitStep()} />
             </>
           )}
 
@@ -541,21 +558,14 @@ const ok = await saveStore({
                   )}
                 </Field>
 
-                <div className="grid sm:grid-cols-2 gap-5">
-             <LocationFields
-  idPrefix="setup"
-  values={form}
-  onChange={(field, value) => setForm((f) => ({ ...f, [field]: value }))}
-/>
-                  <Field id="city" label="City or town">
-                    <input id="city" type="text" autoComplete="address-level2" value={form.city} onChange={set('city')} className={inputClass} placeholder="e.g. Ibadan" />
-                  </Field>
+                <div>
+                  <p className="block text-sm font-semibold text-gray-700 mb-2">Business location</p>
+                  <LocationFields
+                    idPrefix="setup"
+                    values={form}
+                    onChange={(field, value) => setForm((f) => ({ ...f, [field]: value }))}
+                  />
                 </div>
-       <LocationFields
-  idPrefix="setup"
-  values={form}
-  onChange={(field, value) => setForm((f) => ({ ...f, [field]: value }))}
-/>
               </div>
               <UploadBar />
               <Footer primary="Save and continue" onPrimary={() => submitStep()} />
