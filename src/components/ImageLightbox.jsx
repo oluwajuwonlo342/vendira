@@ -1,11 +1,14 @@
 import { useEffect, useRef, useCallback } from 'react';
 import { X, ChevronLeft, ChevronRight } from 'lucide-react';
+import { lockScroll, unlockScroll } from '../utils/scrollLock';
 
 const SWIPE_MIN_PX = 50;
+const LOCK_KEY = 'image-lightbox';
 
 const ImageLightbox = ({ images, index, onIndexChange, onClose, alt = '' }) => {
-  const total = images.length;
-  const image = images[index];
+  const total = images?.length || 0;
+  const image = images?.[index];
+  const hasImage = Boolean(image);
   const touchStart = useRef(null);
   const closeButton = useRef(null);
   const thumbs = useRef([]);
@@ -19,34 +22,58 @@ const ImageLightbox = ({ images, index, onIndexChange, onClose, alt = '' }) => {
     [index, total, onIndexChange]
   );
 
+  // Reference-counted scroll lock (won't interfere with parent modal locks)
+  useEffect(() => {
+    if (!hasImage) {
+      unlockScroll(LOCK_KEY);
+      return;
+    }
+
+    lockScroll(LOCK_KEY);
+    return () => unlockScroll(LOCK_KEY);
+  }, [hasImage]);
+
   // Keyboard: Escape closes, arrow keys move
   useEffect(() => {
+    if (!hasImage) return;
+
     const onKeyDown = (e) => {
-      if (e.key === 'Escape') onClose();
-      else if (e.key === 'ArrowLeft') go(-1);
-      else if (e.key === 'ArrowRight') go(1);
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onClose();
+      } else if (e.key === 'ArrowLeft') {
+        e.stopPropagation();
+        go(-1);
+      } else if (e.key === 'ArrowRight') {
+        e.stopPropagation();
+        go(1);
+      }
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [go, onClose]);
+  }, [hasImage, go, onClose]);
 
   useEffect(() => {
+    if (!hasImage) return;
     closeButton.current?.focus();
-  }, []);
+  }, [hasImage]);
 
   // Load the neighbouring photos ahead of time so swiping feels instant
   useEffect(() => {
     if (total < 2) return;
     [1, -1].forEach((direction) => {
+      const nextUrl = images[(index + direction + total) % total]?.url;
+      if (!nextUrl) return;
       const preload = new Image();
-      preload.src = images[(index + direction + total) % total].url;
+      preload.src = nextUrl;
     });
   }, [index, images, total]);
 
   // Keep the active thumbnail in view
   useEffect(() => {
+    if (!hasImage) return;
     thumbs.current[index]?.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' });
-  }, [index]);
+  }, [index, hasImage]);
 
   const onTouchStart = (e) => {
     // Ignore pinch gestures so zooming doesn't change the photo
@@ -62,7 +89,9 @@ const ImageLightbox = ({ images, index, onIndexChange, onClose, alt = '' }) => {
     touchStart.current = null;
     if (!start) return;
 
-    const touch = e.changedTouches[0];
+    const touch = e.changedTouches?.[0];
+    if (!touch) return;
+
     const dx = touch.clientX - start.x;
     const dy = touch.clientY - start.y;
 
@@ -136,7 +165,7 @@ const ImageLightbox = ({ images, index, onIndexChange, onClose, alt = '' }) => {
 
       {/* Thumbnails */}
       {total > 1 ? (
-        <div className="flex gap-2 overflow-x-auto px-4 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))] justify-start sm:justify-center">
+        <div className="flex gap-2 overflow-x-auto overscroll-x-contain px-4 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))] justify-start sm:justify-center">
           {images.map((img, i) => (
             <button
               key={img.public_id || i}
