@@ -20,6 +20,9 @@ import {
   CheckCheck,
   MapPin,
 } from 'lucide-react';
+import { lockScroll, unlockScroll } from '../utils/scrollLock';
+
+const LOCK_KEY = 'storefront-preloader';
 
 // Dynamic visual themes matched against each vendor's real categories, products, name & description
 const NICHE_PROFILES = [
@@ -200,11 +203,12 @@ const getCatLabel = (cat) => {
   return name.toLowerCase() === 'uncategorized' ? '' : name;
 };
 
-const detectStoreNiche = (store, products = []) => {
+const detectStoreNiche = (store, products) => {
   if (!store) return DEFAULT_NICHE;
+  const list = Array.isArray(products) ? products : [];
 
-  const categoryText = products.map((p) => getCatLabel(p.category)).filter(Boolean).join(' ');
-  const productText = products.map((p) => p.name || '').join(' ');
+  const categoryText = list.map((p) => getCatLabel(p?.category)).filter(Boolean).join(' ');
+  const productText = list.map((p) => p?.name || '').join(' ');
   const nameText = store.name || store.businessName || '';
   const descText = store.description || '';
 
@@ -234,11 +238,12 @@ const getInitials = (name = '') => {
   return (words[0][0] + words[1][0]).toUpperCase();
 };
 
-const getTopCategories = (products = [], max = 3) => {
+const getTopCategories = (products, max = 3) => {
+  const list = Array.isArray(products) ? products : [];
   const seen = new Set();
   const out = [];
-  for (const p of products) {
-    const label = getCatLabel(p.category);
+  for (const p of list) {
+    const label = getCatLabel(p?.category);
     if (label && !seen.has(label.toLowerCase())) {
       seen.add(label.toLowerCase());
       out.push(label);
@@ -248,11 +253,12 @@ const getTopCategories = (products = [], max = 3) => {
   return out;
 };
 
-const getOrbitProducts = (products = [], max = 4) => {
+const getOrbitProducts = (products, max = 4) => {
+  const list = Array.isArray(products) ? products : [];
   const seen = new Set();
   const out = [];
-  for (const p of products) {
-    const url = p.images?.[0]?.url;
+  for (const p of list) {
+    const url = p?.images?.[0]?.url;
     if (url && !seen.has(url)) {
       seen.add(url);
       out.push({ id: p._id || url, name: p.name || 'Product', url });
@@ -285,7 +291,6 @@ const getOrbitSlots = (count) => {
   ];
 };
 
-// Decorative floating corner icons when a vendor has fewer product photos
 const FALLBACK_ORBIT_ICONS = [
   { icon: ShoppingBag, x: -112, y: -46, delay: '0.25s' },
   { icon: Heart, x: 112, y: -40, delay: '0.4s' },
@@ -333,6 +338,7 @@ const StorefrontPreloader = ({
 
   const finish = useCallback(() => {
     clearTimers();
+    unlockScroll(LOCK_KEY);
     try {
       if (oncePerSession && storeSlug) sessionStorage.setItem(storageKey, '1');
     } catch {
@@ -344,29 +350,49 @@ const StorefrontPreloader = ({
 
   const handleSkip = useCallback(() => {
     clearTimers();
+    unlockScroll(LOCK_KEY);
     setStage('exit');
     timersRef.current.push(window.setTimeout(finish, 760));
   }, [clearTimers, finish]);
+
+  // Always clean up timers on unmount
+  useEffect(() => {
+    return () => clearTimers();
+  }, [clearTimers]);
 
   // Reset logo error if store logo URL changes
   useEffect(() => {
     setLogoFailed(false);
   }, [store?.logo?.url]);
 
-  // Scroll lock while visible + notify immediately if skipped
+  // Safe, reference-counted scroll lock (unlocks as soon as exit begins or if skipped)
   useEffect(() => {
     if (!visible) {
+      unlockScroll(LOCK_KEY);
       onCompleteRef.current?.();
       return;
     }
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
 
+    if (stage === 'exit') {
+      unlockScroll(LOCK_KEY);
+      return;
+    }
+
+    lockScroll(LOCK_KEY);
     return () => {
-      document.body.style.overflow = prevOverflow;
-      clearTimers();
+      unlockScroll(LOCK_KEY);
     };
-  }, [visible, clearTimers]);
+  }, [visible, stage]);
+
+  // Escape key skips the preloader immediately
+  useEffect(() => {
+    if (!visible || stage === 'exit') return;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') handleSkip();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [visible, stage, handleSkip]);
 
   // Stage 1 -> Stage 2 once store data arrives (minimum 420ms connect beat prevents flash)
   useEffect(() => {
@@ -381,7 +407,10 @@ const StorefrontPreloader = ({
   // Stage 2 -> Stage 3 -> unmount
   useEffect(() => {
     if (!visible || stage !== 'showcase') return;
-    const tExit = window.setTimeout(() => setStage('exit'), showcaseMs);
+    const tExit = window.setTimeout(() => {
+      unlockScroll(LOCK_KEY);
+      setStage('exit');
+    }, showcaseMs);
     const tDone = window.setTimeout(finish, showcaseMs + 820);
     timersRef.current.push(tExit, tDone);
     return () => {
@@ -408,7 +437,9 @@ const StorefrontPreloader = ({
       role="status"
       aria-live="polite"
       aria-label={storeName ? `Loading ${storeName}` : 'Loading storefront'}
-      className="sp-root fixed inset-0 z-[9999] flex flex-col items-center justify-center overflow-hidden select-none px-4"
+      className={`sp-root fixed inset-0 z-[9999] flex flex-col items-center justify-center overflow-hidden select-none px-4 ${
+        stage === 'exit' ? 'pointer-events-none' : ''
+      }`}
       style={{
         background: niche.bg,
         transform: stage === 'exit' ? 'translateY(-102%)' : 'translateY(0%)',
@@ -438,9 +469,7 @@ const StorefrontPreloader = ({
 
       {/* CENTER STAGE */}
       <div className="relative flex flex-col items-center text-center max-w-md w-full">
-        {/* Emblem + Orbiting Product Showcase */}
         <div className="relative w-full h-64 sm:h-72 flex items-center justify-center">
-          {/* Outer subtle orbital track */}
           <div
             className="pointer-events-none absolute w-56 h-56 sm:w-64 sm:h-64 rounded-full border border-dashed opacity-25 sp-slow-spin"
             style={{ borderColor: niche.accent }}
@@ -475,7 +504,9 @@ const StorefrontPreloader = ({
                         alt={item.name}
                         className="w-full h-full object-cover rounded-xl"
                         onError={(e) => {
-                          e.currentTarget.parentElement.style.display = 'none';
+                          if (e.currentTarget.parentElement) {
+                            e.currentTarget.parentElement.style.display = 'none';
+                          }
                         }}
                       />
                     </div>
@@ -484,7 +515,7 @@ const StorefrontPreloader = ({
               );
             })}
 
-          {/* If the vendor hasn't uploaded products yet, orbit subtle niche-matched glass icons */}
+          {/* Fallback floating niche icons when a store has no product photos yet */}
           {showShowcase &&
             orbitProducts.length === 0 &&
             FALLBACK_ORBIT_ICONS.map((item, idx) => {
@@ -519,7 +550,6 @@ const StorefrontPreloader = ({
               );
             })}
 
-          {/* Shockwave ripple on showcase reveal */}
           {showShowcase && (
             <div
               className="pointer-events-none absolute w-28 h-28 rounded-full border-2 sp-ripple"
@@ -553,7 +583,6 @@ const StorefrontPreloader = ({
               />
             </svg>
 
-            {/* Vendor Logo Pedestal */}
             <div
               className={`relative w-24 h-24 sm:w-28 sm:h-28 rounded-[1.75rem] flex items-center justify-center overflow-hidden border-2 border-white/25 shadow-[0_20px_50px_-10px_rgba(0,0,0,0.6)] ${
                 showShowcase ? 'sp-logo-pop bg-white' : 'bg-white/10 backdrop-blur-md sp-breathe'
@@ -581,7 +610,6 @@ const StorefrontPreloader = ({
               )}
             </div>
 
-            {/* Tiny Niche Badge tucked onto the Vendor Logo */}
             {showShowcase && (
               <div
                 className="sp-badge-pop absolute bottom-3 right-3 sm:bottom-3.5 sm:right-3.5 w-8 h-8 rounded-full flex items-center justify-center shadow-lg border-2 border-white"
@@ -618,7 +646,6 @@ const StorefrontPreloader = ({
               {storeName}
             </h2>
 
-            {/* Real categories from the vendor's products, or niche label fallback */}
             <div className="flex flex-wrap items-center justify-center gap-1.5 px-2">
               {topCategories.length > 0 ? (
                 topCategories.map((cat) => (
@@ -680,38 +707,25 @@ const StorefrontPreloader = ({
         </button>
       )}
 
-      {/* Self-contained Keyframes */}
       <style>{`
-        .sp-root {
-          --spread: 0.78;
-        }
-        @media (min-width: 640px) {
-          .sp-root {
-            --spread: 1;
-          }
-        }
+        .sp-root { --spread: 0.78; }
+        @media (min-width: 640px) { .sp-root { --spread: 1; } }
 
         @keyframes sp-breathe {
           0%, 100% { transform: scale(1); }
           50% { transform: scale(1.06); }
         }
-
         @keyframes sp-logo-pop {
           0% { opacity: 0.4; transform: scale(0.72) rotate(-6deg); }
           65% { opacity: 1; transform: scale(1.06) rotate(1deg); }
           100% { opacity: 1; transform: scale(1) rotate(0deg); }
         }
-
         @keyframes sp-badge-pop {
           0% { opacity: 0; transform: scale(0.2); }
           100% { opacity: 1; transform: scale(1); }
         }
-
         @keyframes sp-orbit-in {
-          0% {
-            opacity: 0;
-            transform: translate(0px, 0px) scale(0.25) rotate(-14deg);
-          }
+          0% { opacity: 0; transform: translate(0px, 0px) scale(0.25) rotate(-14deg); }
           100% {
             opacity: 1;
             transform: translate(
@@ -720,32 +734,26 @@ const StorefrontPreloader = ({
             ) scale(1) rotate(0deg);
           }
         }
-
         @keyframes sp-orbit-float {
           0%, 100% { transform: translateY(0px); }
           50% { transform: translateY(-7px); }
         }
-
         @keyframes sp-ripple {
           0% { opacity: 0.85; transform: scale(0.8); }
           100% { opacity: 0; transform: scale(2.8); }
         }
-
         @keyframes sp-text-in {
           0% { opacity: 0; transform: translateY(14px); }
           100% { opacity: 1; transform: translateY(0px); }
         }
-
         @keyframes sp-slow-spin {
           from { transform: rotate(0deg); }
           to { transform: rotate(360deg); }
         }
-
         @keyframes sp-ring-spin {
           0% { stroke-dashoffset: calc(var(--ring-len) * 0.72); transform-origin: 70px 70px; transform: rotate(0deg); }
           100% { stroke-dashoffset: calc(var(--ring-len) * 0.72); transform-origin: 70px 70px; transform: rotate(360deg); }
         }
-
         @keyframes sp-ring-draw {
           from { stroke-dashoffset: var(--ring-len); }
           to { stroke-dashoffset: 0; }
