@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { Store, LogIn, AlertCircle, CheckCircle, Eye, EyeOff } from 'lucide-react';
 import api from '../api/axios';
+import VendiraPreloader from '../components/VendiraPreloader';
 
 const inputClass =
   'appearance-none block w-full px-4 py-3 border border-gray-300 rounded-xl shadow-sm placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-[#25D366] focus:border-[#25D366] text-base sm:text-sm transition-colors';
@@ -45,6 +46,9 @@ const Login = () => {
 
   return (
     <div className="min-h-screen min-h-[100dvh] bg-[#F4FBF7] flex flex-col justify-center px-4 py-8 sm:px-6 sm:py-12 lg:px-8 font-sans">
+      {/* PRELOADER */}
+      <VendiraPreloader oncePerSession={true} />
+
       <div className="mx-auto w-full max-w-md text-center">
         <Link to="/" className="inline-flex items-center text-2xl sm:text-3xl font-black tracking-tight text-[#128C7E]">
           <Store className="w-7 h-7 sm:w-8 sm:h-8 mr-2 text-[#25D366]" />
