@@ -8,6 +8,7 @@ import {
   Store,
   Image as ImageIcon,
 } from 'lucide-react';
+import { lockScroll, unlockScroll } from '../utils/scrollLock';
 
 const CHAOS_MESSAGES = [
   { text: 'Is this available?', tx: '-148px', ty: '-105px', rot: '-8deg', delay: '0.15s', suck: '0s', floatDur: '2.8s', side: 'left' },
@@ -26,6 +27,7 @@ const MINI_PRODUCTS = [
 ];
 
 const STORAGE_KEY = 'vendira_preloader_seen';
+const LOCK_KEY = 'vendira-preloader';
 
 const VendiraPreloader = ({ oncePerSession = true, onComplete }) => {
   const [visible, setVisible] = useState(() => {
@@ -42,6 +44,8 @@ const VendiraPreloader = ({ oncePerSession = true, onComplete }) => {
   const [phase, setPhase] = useState('chaos'); // 'chaos' | 'morph' | 'brand' | 'exit'
 
   const timersRef = useRef([]);
+  const exitingRef = useRef(false);
+  const notifiedRef = useRef(false);
   const onCompleteRef = useRef(onComplete);
   onCompleteRef.current = onComplete;
 
@@ -50,45 +54,84 @@ const VendiraPreloader = ({ oncePerSession = true, onComplete }) => {
     timersRef.current = [];
   }, []);
 
-  const finish = useCallback(() => {
-    clearTimers();
+  const markSeen = useCallback(() => {
+    if (!oncePerSession) return;
     try {
-      if (oncePerSession) sessionStorage.setItem(STORAGE_KEY, '1');
+      sessionStorage.setItem(STORAGE_KEY, '1');
     } catch {
       // Ignore storage errors in restricted browsing modes
     }
-    setVisible(false);
+  }, [oncePerSession]);
+
+  const notifyComplete = useCallback(() => {
+    if (notifiedRef.current) return;
+    notifiedRef.current = true;
     onCompleteRef.current?.();
-  }, [clearTimers, oncePerSession]);
+  }, []);
+
+  const finish = useCallback(() => {
+    clearTimers();
+    unlockScroll(LOCK_KEY);
+    markSeen();
+    setVisible(false);
+    notifyComplete();
+  }, [clearTimers, markSeen, notifyComplete]);
 
   const handleSkip = useCallback(() => {
+    if (exitingRef.current) return;
+    exitingRef.current = true;
     clearTimers();
+    unlockScroll(LOCK_KEY);
+    markSeen();
     setPhase('exit');
     timersRef.current.push(window.setTimeout(finish, 900));
-  }, [clearTimers, finish]);
+  }, [clearTimers, markSeen, finish]);
 
+  // Safe, reference-counted scroll lock (unlocks immediately once exiting starts)
   useEffect(() => {
-    if (!visible) {
-      onCompleteRef.current?.();
+    if (!visible || phase === 'exit') {
+      unlockScroll(LOCK_KEY);
       return;
     }
 
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    lockScroll(LOCK_KEY);
+    return () => unlockScroll(LOCK_KEY);
+  }, [visible, phase]);
 
-    // Total timeline: 10,000ms (10s)
+  // Timeline: 10,000ms (10s)
+  useEffect(() => {
+    if (!visible) {
+      notifyComplete();
+      return;
+    }
+
+    exitingRef.current = false;
     timersRef.current = [
       window.setTimeout(() => setPhase('morph'), 3600),
       window.setTimeout(() => setPhase('brand'), 7100),
-      window.setTimeout(() => setPhase('exit'), 9100),
+      window.setTimeout(() => {
+        exitingRef.current = true;
+        unlockScroll(LOCK_KEY);
+        markSeen();
+        setPhase('exit');
+      }, 9100),
       window.setTimeout(finish, 10000),
     ];
 
     return () => {
-      document.body.style.overflow = prevOverflow;
       clearTimers();
     };
-  }, [visible, finish, clearTimers]);
+  }, [visible, markSeen, finish, clearTimers, notifyComplete]);
+
+  // Allow Escape key to skip the preloader immediately
+  useEffect(() => {
+    if (!visible || phase === 'exit') return;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') handleSkip();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [visible, phase, handleSkip]);
 
   if (!visible) return null;
 
@@ -104,7 +147,9 @@ const VendiraPreloader = ({ oncePerSession = true, onComplete }) => {
       role="status"
       aria-live="polite"
       aria-label="Loading Vendira"
-      className="vp-root fixed inset-0 z-[9999] flex flex-col items-center justify-center overflow-hidden select-none"
+      className={`vp-root fixed inset-0 z-[9999] flex flex-col items-center justify-center overflow-hidden select-none ${
+        phase === 'exit' ? 'pointer-events-none' : ''
+      }`}
       style={{
         background:
           'radial-gradient(circle at 50% 45%, #0d6e63 0%, #075E54 42%, #032d28 100%)',
