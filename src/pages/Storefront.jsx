@@ -19,6 +19,7 @@ import { formatMoney } from '../utils/money';
 import { normalizeWhatsapp, buildWhatsAppUrl } from '../utils/whatsapp';
 import { videoPoster } from '../utils/video';
 import { lockScroll, unlockScroll } from '../utils/scrollLock';
+import { getBrandTheme } from '../utils/brandTheme';
 import WhatsAppButton from '../components/WhatsAppButton';
 import StoreLocation from '../components/StoreLocation';
 import ImageLightbox from '../components/ImageLightbox';
@@ -40,12 +41,15 @@ const getCategoryName = (cat) => {
 };
 
 const getProductStock = (product) => {
-  const raw = product?.quantity;
+  const raw = product?.stock;
   const hasValue = raw !== null && raw !== undefined && String(raw).trim() !== '';
   const parsed = hasValue ? Number(raw) : NaN;
   const tracksStock = hasValue && Number.isFinite(parsed);
   const count = tracksStock ? Math.max(0, Math.floor(parsed)) : null;
-  const outOfStock = (tracksStock && count === 0) || product?.status === 'out_of_stock';
+  const outOfStock =
+    (tracksStock && count === 0) ||
+    product?.status === 'out_of_stock' ||
+    product?.status === 'sold_out';
   return { tracksStock, count, outOfStock };
 };
 
@@ -54,7 +58,6 @@ const averageRating = (reviews) => {
   return list.length ? list.reduce((sum, r) => sum + (Number(r.rating) || 0), 0) / list.length : 0;
 };
 
-// Count a product view once per browser session, so reopening the modal doesn't inflate stats
 const recordViewOnce = (productId) => {
   if (!productId) return;
   const key = `vendira_viewed_${productId}`;
@@ -106,14 +109,12 @@ const Storefront = () => {
 
   const [selectedProduct, setSelectedProduct] = useState(null);
   const [selectedVariations, setSelectedVariations] = useState({});
-  const [activeImage, setActiveImage] = useState(0); // photos first, then video
+  const [activeImage, setActiveImage] = useState(0);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [linkNotice, setLinkNotice] = useState('');
   const handledLink = useRef(null);
   const modalScrollRef = useRef(null);
 
-  // Lets the product sheet's Escape handler know the full-screen viewer is open,
-  // so Escape closes only the viewer and not the sheet behind it
   const lightboxOpenRef = useRef(false);
   lightboxOpenRef.current = lightboxOpen;
 
@@ -121,6 +122,7 @@ const Storefront = () => {
   const [submittingFeedback, setSubmittingFeedback] = useState(false);
   const [feedbackMsg, setFeedbackMsg] = useState({ type: '', text: '' });
 
+  const theme = useMemo(() => getBrandTheme(store?.brandColor), [store?.brandColor]);
   const currency = store?.currency || 'NGN';
   const money = (amount) => formatMoney(amount, currency);
 
@@ -212,7 +214,6 @@ const Storefront = () => {
     setSearchParams({}, { replace: true });
   };
 
-  // A shared product link (?product=ID) opens once the store AND preloader have finished
   useEffect(() => {
     const wanted = searchParams.get('product');
     if (loading || !preloaderDone || !store || !wanted || handledLink.current === wanted) return;
@@ -231,7 +232,6 @@ const Storefront = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loading, preloaderDone, store, products, searchParams]);
 
-  // Modal: Escape closes it and scrollLock safely freezes the background page
   useEffect(() => {
     if (!selectedProduct) {
       unlockScroll(MODAL_LOCK_KEY);
@@ -323,7 +323,6 @@ const Storefront = () => {
     );
   }
 
-  // Gallery: photos first, then the product video (if there is one) as the last item
   const modalImages = Array.isArray(selectedProduct?.images) ? selectedProduct.images : [];
   const modalVideoUrl = selectedProduct?.video?.url || '';
   const videoIndex = modalVideoUrl ? modalImages.length : -1;
@@ -350,8 +349,10 @@ const Storefront = () => {
     : null;
 
   return (
-    <div className="min-h-screen min-h-[100dvh] flex flex-col bg-[#F8FAFC] font-sans relative overflow-x-clip">
-
+    <div
+      style={theme.cssVars}
+      className="min-h-screen min-h-[100dvh] flex flex-col bg-[#F8FAFC] font-sans relative overflow-x-clip"
+    >
       {/* VENDOR-AWARE PRELOADER */}
       <StorefrontPreloader
         key={storeSlug}
@@ -364,10 +365,13 @@ const Storefront = () => {
         onComplete={handlePreloaderComplete}
       />
 
-      {/* Quick spinner fallback for returning visitors whose preloader already ran this session */}
+      {/* Quick spinner fallback for returning visitors */}
       {loading && preloaderDone && (
         <div className="min-h-screen min-h-[100dvh] bg-gray-50 flex items-center justify-center">
-          <div className="w-12 h-12 border-4 border-[#25D366] border-t-transparent rounded-full animate-spin"></div>
+          <div
+            className="w-12 h-12 border-4 rounded-full animate-spin"
+            style={{ borderColor: theme.accent, borderTopColor: 'transparent' }}
+          />
         </div>
       )}
 
@@ -376,8 +380,18 @@ const Storefront = () => {
           {/* STORE HEADER */}
           <div className="bg-white pb-6 sm:pb-8 shadow-sm">
             <div
-              className={`h-36 sm:h-56 w-full relative overflow-hidden ${!store.coverImage?.url ? 'bg-gradient-to-r from-[#128C7E] to-[#25D366]' : ''}`}
-              style={store.coverImage?.url ? { backgroundImage: `url(${store.coverImage.url})`, backgroundSize: 'cover', backgroundPosition: 'center' } : {}}
+              className="h-36 sm:h-56 w-full relative overflow-hidden"
+              style={
+                store.coverImage?.url
+                  ? {
+                      backgroundImage: `url(${store.coverImage.url})`,
+                      backgroundSize: 'cover',
+                      backgroundPosition: 'center',
+                    }
+                  : {
+                      background: `linear-gradient(135deg, ${theme.dark} 0%, ${theme.primary} 55%, ${theme.accent} 100%)`,
+                    }
+              }
             >
               <div className="absolute inset-0 bg-black/20"></div>
             </div>
@@ -399,11 +413,13 @@ const Storefront = () => {
                 <div className="flex-1 min-w-0 sm:mt-4 z-10">
                   <h1 className="text-xl sm:text-3xl font-black text-gray-900 break-words">{storeName}</h1>
                   {store.description && (
-                    <p className="text-gray-600 mt-2 text-sm sm:text-base leading-relaxed max-w-2xl break-words">{store.description}</p>
+                    <p className="text-gray-600 mt-2 text-sm sm:text-base leading-relaxed max-w-2xl break-words">
+                      {store.description}
+                    </p>
                   )}
                   {place && (
                     <p className="inline-flex items-center text-xs font-semibold bg-gray-100 text-gray-600 px-2.5 py-1 rounded-full mt-3">
-                      <MapPin className="w-3 h-3 mr-1" /> {place}
+                      <MapPin className="w-3 h-3 mr-1" style={{ color: theme.text }} /> {place}
                     </p>
                   )}
                 </div>
@@ -413,9 +429,10 @@ const Storefront = () => {
                       href={contactUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="w-full sm:w-auto flex items-center justify-center px-6 py-3.5 bg-gray-900 hover:bg-gray-800 text-white font-bold rounded-xl shadow-sm transition-colors"
+                      className="w-full sm:w-auto flex items-center justify-center px-6 py-3.5 font-bold rounded-xl shadow-sm transition-all hover:opacity-90"
+                      style={{ backgroundColor: theme.primary, color: theme.contrast }}
                     >
-                      <MessageCircle className="w-5 h-5 mr-2 text-[#25D366]" /> Contact Seller
+                      <MessageCircle className="w-5 h-5 mr-2" style={{ color: theme.accent }} /> Contact Seller
                     </a>
                   ) : (
                     <p className="text-xs text-gray-400 bg-gray-50 border border-dashed border-gray-200 rounded-xl px-4 py-3">
@@ -429,7 +446,6 @@ const Storefront = () => {
 
           {/* PRODUCT CATALOGUE */}
           <div className="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 mt-8 sm:mt-10 pb-16 sm:pb-20">
-
             {linkNotice && (
               <div role="status" className="mb-5 flex items-start gap-3 bg-amber-50 border border-amber-200 rounded-xl p-3.5">
                 <AlertCircle className="w-5 h-5 text-amber-600 flex-shrink-0 mt-0.5" />
@@ -444,9 +460,12 @@ const Storefront = () => {
 
             <div className="flex flex-col sm:flex-row sm:items-center justify-between mb-5 sm:mb-6 gap-3 sm:gap-4">
               <div className="flex items-center flex-wrap gap-y-2">
-                <ShoppingBag className="w-5 h-5 sm:w-6 sm:h-6 text-[#128C7E] mr-2" />
+                <ShoppingBag className="w-5 h-5 sm:w-6 sm:h-6 mr-2" style={{ color: theme.text }} />
                 <h2 className="text-lg sm:text-2xl font-bold text-gray-900">Available Products</h2>
-                <span className="ml-3 bg-emerald-100 text-[#128C7E] text-xs font-bold px-2.5 py-1 rounded-full whitespace-nowrap">
+                <span
+                  className="ml-3 text-xs font-bold px-2.5 py-1 rounded-full whitespace-nowrap"
+                  style={{ backgroundColor: theme.soft, color: theme.text }}
+                >
                   {filteredProducts.length} Items
                 </span>
               </div>
@@ -459,7 +478,7 @@ const Storefront = () => {
                   placeholder="Search products..."
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  className="w-full pl-10 pr-9 py-2.5 border border-gray-200 rounded-xl focus:ring-2 focus:ring-[#25D366] text-base sm:text-sm"
+                  className="w-full pl-10 pr-9 py-2.5 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[var(--brand)] focus:border-[var(--brand)] text-base sm:text-sm"
                 />
                 {searchQuery && (
                   <button
@@ -479,26 +498,40 @@ const Storefront = () => {
                 className="flex overflow-x-auto pb-3 mb-3 gap-2 -mx-4 px-4 sm:mx-0 sm:px-0"
                 style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
               >
-                {categories.map((cat) => (
-                  <button
-                    key={cat}
-                    onClick={() => setSelectedCategory(cat)}
-                    className={`whitespace-nowrap flex-shrink-0 px-4 sm:px-5 py-2 rounded-full text-sm font-bold transition-all border ${
-                      selectedCategory === cat
-                        ? 'bg-[#128C7E] border-[#128C7E] text-white shadow-sm'
-                        : 'bg-white border-gray-200 text-gray-600 hover:border-[#128C7E] hover:text-[#128C7E]'
-                    }`}
-                  >
-                    {cat}
-                  </button>
-                ))}
+                {categories.map((cat) => {
+                  const active = selectedCategory === cat;
+                  return (
+                    <button
+                      key={cat}
+                      onClick={() => setSelectedCategory(cat)}
+                      style={
+                        active
+                          ? {
+                              backgroundColor: theme.primary,
+                              borderColor: theme.primary,
+                              color: theme.contrast,
+                            }
+                          : undefined
+                      }
+                      className={`whitespace-nowrap flex-shrink-0 px-4 sm:px-5 py-2 rounded-full text-sm font-bold transition-all border ${
+                        active
+                          ? 'shadow-sm'
+                          : 'bg-white border-gray-200 text-gray-600 hover:border-[var(--brand)] hover:text-[var(--brand-text)]'
+                      }`}
+                    >
+                      {cat}
+                    </button>
+                  );
+                })}
               </div>
             )}
 
             {filteredProducts.length === 0 ? (
               <div className="text-center py-10 sm:py-12 px-4 bg-white rounded-2xl border border-gray-100 mt-4">
                 <Search className="w-12 h-12 text-gray-300 mx-auto mb-3" />
-                <h3 className="text-lg font-bold text-gray-900">{products.length === 0 ? 'No products yet' : 'No products found'}</h3>
+                <h3 className="text-lg font-bold text-gray-900">
+                  {products.length === 0 ? 'No products yet' : 'No products found'}
+                </h3>
                 <p className="text-gray-500 text-sm sm:text-base">
                   {products.length === 0
                     ? 'This store is still adding its products. Please check back soon.'
@@ -531,7 +564,7 @@ const Storefront = () => {
                       className={`bg-white rounded-2xl overflow-hidden shadow-sm border border-gray-100 flex flex-col min-w-0 transition-all ${
                         outOfStock
                           ? 'cursor-not-allowed select-none'
-                          : 'hover:shadow-lg group cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#25D366]'
+                          : 'hover:shadow-lg group cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand)]'
                       }`}
                     >
                       <div className="aspect-square bg-gray-50 relative overflow-hidden flex items-center justify-center">
@@ -542,7 +575,6 @@ const Storefront = () => {
                           outOfStock={outOfStock}
                         />
 
-                        {/* OUT OF STOCK watermark */}
                         {outOfStock && (
                           <div className="absolute inset-0 z-10 flex items-center justify-center bg-gray-900/35 pointer-events-none select-none">
                             <span className="-rotate-12 border-2 border-white/90 bg-red-600/90 text-white text-[10px] sm:text-xs font-black uppercase tracking-widest px-2.5 sm:px-3.5 py-1 rounded-md shadow-lg whitespace-nowrap">
@@ -580,7 +612,10 @@ const Storefront = () => {
                         )}
 
                         <div className="mt-auto pt-2 flex items-center justify-between gap-2 border-t border-gray-50">
-                          <p className={`text-base sm:text-lg font-black truncate ${outOfStock ? 'text-gray-400' : 'text-[#128C7E]'}`}>
+                          <p
+                            className={`text-base sm:text-lg font-black truncate ${outOfStock ? 'text-gray-400' : ''}`}
+                            style={outOfStock ? undefined : { color: theme.text }}
+                          >
                             {money(p.price)}
                           </p>
                           {outOfStock ? (
@@ -588,7 +623,7 @@ const Storefront = () => {
                               Sold out
                             </span>
                           ) : (
-                            <div className="hidden sm:block bg-gray-50 p-1.5 rounded-lg text-gray-400 group-hover:bg-[#25D366] group-hover:text-white transition-colors flex-shrink-0">
+                            <div className="hidden sm:block bg-gray-50 p-1.5 rounded-lg text-gray-400 group-hover:bg-[var(--brand)] group-hover:text-[var(--brand-contrast)] transition-colors flex-shrink-0">
                               <ChevronRight className="w-4 h-4" />
                             </div>
                           )}
@@ -605,7 +640,7 @@ const Storefront = () => {
         </>
       )}
 
-      {/* PRODUCT MODAL: bottom sheet on phones, centered two-column dialog from md up */}
+      {/* PRODUCT MODAL */}
       {selectedProduct && store && (
         <div
           className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-6 overscroll-contain"
@@ -628,8 +663,7 @@ const Storefront = () => {
               ref={modalScrollRef}
               className="flex flex-col md:flex-row flex-1 min-h-0 overflow-y-auto overflow-x-hidden md:overflow-hidden overscroll-contain"
             >
-
-              {/* Gallery: photos, then the video */}
+              {/* Gallery */}
               <div className="w-full md:w-1/2 bg-gray-50 flex flex-col flex-shrink-0 md:min-h-0 md:overflow-hidden">
                 <div className="h-64 sm:h-80 md:h-auto md:flex-1 md:min-h-[20rem] flex items-center justify-center overflow-hidden">
                   {mediaCount === 0 ? (
@@ -645,7 +679,7 @@ const Storefront = () => {
                       type="button"
                       onClick={() => setLightboxOpen(true)}
                       aria-label="View full size photo"
-                      className="relative w-full h-full cursor-zoom-in focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#25D366]"
+                      className="relative w-full h-full cursor-zoom-in focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--brand)]"
                     >
                       <img
                         src={modalImages[currentMedia]?.url}
@@ -668,7 +702,8 @@ const Storefront = () => {
                         key={img.public_id || i}
                         onClick={() => setActiveImage(i)}
                         aria-label={`Show photo ${i + 1}`}
-                        className={`w-14 h-14 flex-shrink-0 rounded-lg overflow-hidden border-2 ${i === currentMedia ? 'border-[#128C7E]' : 'border-transparent'}`}
+                        style={{ borderColor: i === currentMedia ? theme.primary : 'transparent' }}
+                        className="w-14 h-14 flex-shrink-0 rounded-lg overflow-hidden border-2"
                       >
                         <img src={img.url} alt="" className="w-full h-full object-cover" />
                       </button>
@@ -678,7 +713,8 @@ const Storefront = () => {
                       <button
                         onClick={() => setActiveImage(videoIndex)}
                         aria-label="Play product video"
-                        className={`relative w-14 h-14 flex-shrink-0 rounded-lg overflow-hidden border-2 bg-gray-900 ${showingVideo ? 'border-[#128C7E]' : 'border-transparent'}`}
+                        style={{ borderColor: showingVideo ? theme.primary : 'transparent' }}
+                        className="relative w-14 h-14 flex-shrink-0 rounded-lg overflow-hidden border-2 bg-gray-900"
                       >
                         {videoPoster(modalVideoUrl) && (
                           <img
@@ -699,7 +735,10 @@ const Storefront = () => {
 
               {/* Details */}
               <div className="w-full md:w-1/2 p-5 sm:p-8 pb-[max(1.5rem,env(safe-area-inset-bottom))] md:min-h-0 md:overflow-y-auto overscroll-contain flex flex-col bg-white min-w-0">
-                <span className="text-xs font-bold text-[#128C7E] uppercase tracking-wider mb-2 block">
+                <span
+                  className="text-xs font-bold uppercase tracking-wider mb-2 block"
+                  style={{ color: theme.text }}
+                >
                   {getCategoryName(selectedProduct.category)}
                 </span>
                 <h2 className="text-xl sm:text-2xl font-black text-gray-900 leading-tight mb-2 break-words">
@@ -713,18 +752,28 @@ const Storefront = () => {
                   </div>
                 )}
 
-                <p className={`text-2xl sm:text-3xl font-black text-[#128C7E] ${modalStock.tracksStock ? 'mb-2' : 'mb-5 sm:mb-6'}`}>
+                <p
+                  className={`text-2xl sm:text-3xl font-black ${modalStock.tracksStock ? 'mb-2' : 'mb-5 sm:mb-6'}`}
+                  style={{ color: theme.text }}
+                >
                   {money(selectedProduct.price)}
                 </p>
 
                 {modalStock.tracksStock && (
                   <div className="mb-5 sm:mb-6">
                     <span
-                      className={`inline-flex items-center text-xs font-bold px-2.5 py-1 rounded-full ${
-                        modalStock.count <= 5
-                          ? 'bg-amber-50 text-amber-700 border border-amber-200'
-                          : 'bg-emerald-50 text-[#128C7E] border border-emerald-200'
+                      className={`inline-flex items-center text-xs font-bold px-2.5 py-1 rounded-full border ${
+                        modalStock.count <= 5 ? 'bg-amber-50 text-amber-700 border-amber-200' : ''
                       }`}
+                      style={
+                        modalStock.count <= 5
+                          ? undefined
+                          : {
+                              backgroundColor: theme.soft,
+                              color: theme.text,
+                              borderColor: theme.softBorder,
+                            }
+                      }
                     >
                       {modalStock.count <= 5
                         ? `Only ${modalStock.count} left in stock`
@@ -751,19 +800,31 @@ const Storefront = () => {
                         <div key={idx}>
                           <h4 className="text-sm font-bold text-gray-900 mb-2">{attr.name}</h4>
                           <div className="flex flex-wrap gap-2">
-                            {options.map((opt, i) => (
-                              <button
-                                key={i}
-                                onClick={() => updateVariation(attr.name, opt)}
-                                className={`px-4 py-2.5 sm:py-2 text-sm font-semibold rounded-xl border transition-all ${
-                                  selectedVariations[attr.name] === opt
-                                    ? 'bg-[#128C7E] border-[#128C7E] text-white'
-                                    : 'bg-white border-gray-200 text-gray-700 hover:border-[#128C7E]'
-                                }`}
-                              >
-                                {opt}
-                              </button>
-                            ))}
+                            {options.map((opt, i) => {
+                              const active = selectedVariations[attr.name] === opt;
+                              return (
+                                <button
+                                  key={i}
+                                  onClick={() => updateVariation(attr.name, opt)}
+                                  style={
+                                    active
+                                      ? {
+                                          backgroundColor: theme.primary,
+                                          borderColor: theme.primary,
+                                          color: theme.contrast,
+                                        }
+                                      : undefined
+                                  }
+                                  className={`px-4 py-2.5 sm:py-2 text-sm font-semibold rounded-xl border transition-all ${
+                                    active
+                                      ? 'shadow-sm'
+                                      : 'bg-white border-gray-200 text-gray-700 hover:border-[var(--brand)]'
+                                  }`}
+                                >
+                                  {opt}
+                                </button>
+                              );
+                            })}
                           </div>
                         </div>
                       );
@@ -800,8 +861,11 @@ const Storefront = () => {
                           <p className="text-gray-600 text-sm break-words">{rev.comment}</p>
 
                           {rev.reply?.message && (
-                            <div className="mt-3 ml-2 sm:ml-4 pl-3 border-l-2 border-[#25D366] bg-white rounded-r-lg py-2 pr-3">
-                              <p className="text-xs font-bold text-[#128C7E] flex items-center">
+                            <div
+                              className="mt-3 ml-2 sm:ml-4 pl-3 border-l-2 bg-white rounded-r-lg py-2 pr-3"
+                              style={{ borderLeftColor: theme.primary }}
+                            >
+                              <p className="text-xs font-bold flex items-center" style={{ color: theme.text }}>
                                 <CornerDownRight className="w-3.5 h-3.5 mr-1 flex-shrink-0" /> Reply from {storeName}
                               </p>
                               <p className="text-sm text-gray-700 mt-1 whitespace-pre-line break-words">{rev.reply.message}</p>
@@ -815,7 +879,10 @@ const Storefront = () => {
                   <div className="bg-white border border-gray-200 rounded-xl p-4 sm:p-5 shadow-sm">
                     <h4 className="font-bold text-gray-800 text-sm mb-4">Leave Feedback</h4>
                     {feedbackMsg.text && (
-                      <p className={`text-sm font-semibold mb-3 ${feedbackMsg.type === 'success' ? 'text-emerald-600' : 'text-red-500'}`}>
+                      <p
+                        className={`text-sm font-semibold mb-3 ${feedbackMsg.type === 'error' ? 'text-red-500' : ''}`}
+                        style={feedbackMsg.type === 'success' ? { color: theme.text } : undefined}
+                      >
                         {feedbackMsg.text}
                       </p>
                     )}
@@ -829,14 +896,14 @@ const Storefront = () => {
                         autoComplete="name"
                         value={feedbackData.customerName}
                         onChange={(e) => setFeedbackData({ ...feedbackData, customerName: e.target.value })}
-                        className="w-full px-3 py-2.5 sm:py-2 border border-gray-300 rounded-lg text-base sm:text-sm focus:ring-[#25D366]"
+                        className="w-full px-3 py-2.5 sm:py-2 border border-gray-300 rounded-lg text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-[var(--brand)] focus:border-[var(--brand)]"
                       />
                       <div className="flex items-center gap-2">
                         <span className="text-sm text-gray-600 font-medium flex-shrink-0">Rating:</span>
                         <select
                           value={feedbackData.rating}
                           onChange={(e) => setFeedbackData({ ...feedbackData, rating: Number(e.target.value) })}
-                          className="flex-1 sm:flex-none min-w-0 px-2 py-2 sm:py-1 border border-gray-300 rounded-lg text-base sm:text-sm bg-white"
+                          className="flex-1 sm:flex-none min-w-0 px-2 py-2 sm:py-1 border border-gray-300 rounded-lg text-base sm:text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[var(--brand)]"
                         >
                           <option value={5}>5 Stars - Excellent</option>
                           <option value={4}>4 Stars - Very Good</option>
@@ -852,19 +919,19 @@ const Storefront = () => {
                         maxLength={1000}
                         value={feedbackData.comment}
                         onChange={(e) => setFeedbackData({ ...feedbackData, comment: e.target.value })}
-                        className="w-full px-3 py-2.5 sm:py-2 border border-gray-300 rounded-lg text-base sm:text-sm focus:ring-[#25D366]"
+                        className="w-full px-3 py-2.5 sm:py-2 border border-gray-300 rounded-lg text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-[var(--brand)] focus:border-[var(--brand)]"
                       />
                       <button
                         type="submit"
                         disabled={submittingFeedback}
-                        className="w-full py-3 sm:py-2 bg-gray-900 text-white rounded-lg font-bold text-sm hover:bg-gray-800 disabled:opacity-70"
+                        className="w-full py-3 sm:py-2 rounded-lg font-bold text-sm hover:opacity-90 disabled:opacity-70 transition-opacity"
+                        style={{ backgroundColor: theme.primary, color: theme.contrast }}
                       >
                         {submittingFeedback ? 'Submitting...' : 'Submit Review'}
                       </button>
                     </form>
                   </div>
                 </div>
-
               </div>
             </div>
           </div>
@@ -881,7 +948,6 @@ const Storefront = () => {
           alt={selectedProduct.name}
         />
       )}
-
     </div>
   );
 };
