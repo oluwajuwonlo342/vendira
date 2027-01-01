@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import {
   ShoppingBag,
   CheckCheck,
@@ -10,25 +10,24 @@ import {
 } from 'lucide-react';
 
 const CHAOS_MESSAGES = [
-  { text: 'Is this available?', tx: '-148px', ty: '-105px', rot: '-8deg', delay: '0.02s', suck: '0s', side: 'left' },
-  { text: 'Price pls??', tx: '142px', ty: '-92px', rot: '7deg', delay: '0.1s', suck: '0.05s', side: 'right' },
-  { text: 'Send pic again 😭', tx: '-156px', ty: '18px', rot: '5deg', delay: '0.18s', suck: '0.09s', side: 'left' },
-  { text: 'Size L left?', tx: '150px', ty: '12px', rot: '-6deg', delay: '0.24s', suck: '0.03s', side: 'right' },
-  { text: '50+ status pics…', tx: '-98px', ty: '108px', rot: '-5deg', delay: '0.3s', suck: '0.07s', side: 'left', isBadge: true },
-  { text: 'How much for 2?', tx: '106px', ty: '102px', rot: '6deg', delay: '0.36s', suck: '0.11s', side: 'right' },
+  { text: 'Is this available?', tx: '-148px', ty: '-105px', rot: '-8deg', delay: '0.15s', suck: '0s', floatDur: '2.8s', side: 'left' },
+  { text: 'Price pls??', tx: '142px', ty: '-92px', rot: '7deg', delay: '0.55s', suck: '0.06s', floatDur: '3.1s', side: 'right' },
+  { text: 'Send pic again 😭', tx: '-156px', ty: '18px', rot: '5deg', delay: '0.95s', suck: '0.14s', floatDur: '2.6s', side: 'left' },
+  { text: 'Size L left?', tx: '150px', ty: '12px', rot: '-6deg', delay: '1.35s', suck: '0.04s', floatDur: '2.9s', side: 'right' },
+  { text: '50+ status pics…', tx: '-98px', ty: '108px', rot: '-5deg', delay: '1.75s', suck: '0.18s', floatDur: '3.3s', side: 'left', isBadge: true },
+  { text: 'How much for 2?', tx: '106px', ty: '102px', rot: '6deg', delay: '2.15s', suck: '0.24s', floatDur: '2.7s', side: 'right' },
 ];
 
 const MINI_PRODUCTS = [
-  { icon: ShoppingBag, bg: 'from-emerald-100 to-teal-50', accent: 'text-[#128C7E]', delay: '0.16s' },
-  { icon: Tag, bg: 'from-green-100 to-emerald-50', accent: 'text-[#075E54]', delay: '0.24s' },
-  { icon: Sparkles, bg: 'from-teal-100 to-emerald-50', accent: 'text-[#128C7E]', delay: '0.32s' },
-  { icon: Store, bg: 'from-emerald-200/70 to-green-50', accent: 'text-[#075E54]', delay: '0.4s' },
+  { icon: ShoppingBag, bg: 'from-emerald-100 to-teal-50', accent: 'text-[#128C7E]', delay: '0.8s' },
+  { icon: Tag, bg: 'from-green-100 to-emerald-50', accent: 'text-[#075E54]', delay: '1.1s' },
+  { icon: Sparkles, bg: 'from-teal-100 to-emerald-50', accent: 'text-[#128C7E]', delay: '1.4s' },
+  { icon: Store, bg: 'from-emerald-200/70 to-green-50', accent: 'text-[#075E54]', delay: '1.7s' },
 ];
 
 const STORAGE_KEY = 'vendira_preloader_seen';
 
 const VendiraPreloader = ({ oncePerSession = true, onComplete }) => {
-  // Synchronous check avoids any flash of the page before the preloader renders
   const [visible, setVisible] = useState(() => {
     if (typeof window === 'undefined') return false;
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return false;
@@ -42,48 +41,56 @@ const VendiraPreloader = ({ oncePerSession = true, onComplete }) => {
 
   const [phase, setPhase] = useState('chaos'); // 'chaos' | 'morph' | 'brand' | 'exit'
 
+  const timersRef = useRef([]);
+  const onCompleteRef = useRef(onComplete);
+  onCompleteRef.current = onComplete;
+
+  const clearTimers = useCallback(() => {
+    timersRef.current.forEach((id) => window.clearTimeout(id));
+    timersRef.current = [];
+  }, []);
+
   const finish = useCallback(() => {
+    clearTimers();
     try {
       if (oncePerSession) sessionStorage.setItem(STORAGE_KEY, '1');
     } catch {
       // Ignore storage errors in restricted browsing modes
     }
     setVisible(false);
-    onComplete?.();
-  }, [oncePerSession, onComplete]);
+    onCompleteRef.current?.();
+  }, [clearTimers, oncePerSession]);
 
   const handleSkip = useCallback(() => {
+    clearTimers();
     setPhase('exit');
-    window.setTimeout(finish, 500);
-  }, [finish]);
+    timersRef.current.push(window.setTimeout(finish, 900));
+  }, [clearTimers, finish]);
 
   useEffect(() => {
     if (!visible) {
-      onComplete?.();
+      onCompleteRef.current?.();
       return;
     }
 
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
 
-    const t1 = window.setTimeout(() => setPhase('morph'), 980);
-    const t2 = window.setTimeout(() => setPhase('brand'), 1900);
-    const t3 = window.setTimeout(() => setPhase('exit'), 2650);
-    const t4 = window.setTimeout(finish, 3380);
+    // Total timeline: 10,000ms (10s)
+    timersRef.current = [
+      window.setTimeout(() => setPhase('morph'), 3600),
+      window.setTimeout(() => setPhase('brand'), 7100),
+      window.setTimeout(() => setPhase('exit'), 9100),
+      window.setTimeout(finish, 10000),
+    ];
 
     return () => {
       document.body.style.overflow = prevOverflow;
-      window.clearTimeout(t1);
-      window.clearTimeout(t2);
-      window.clearTimeout(t3);
-      window.clearTimeout(t4);
+      clearTimers();
     };
-  }, [visible, finish, onComplete]);
+  }, [visible, finish, clearTimers]);
 
   if (!visible) return null;
-
-  const progressWidth =
-    phase === 'chaos' ? '32%' : phase === 'morph' ? '74%' : '100%';
 
   const statusText =
     phase === 'chaos'
@@ -105,7 +112,7 @@ const VendiraPreloader = ({ oncePerSession = true, onComplete }) => {
         borderBottomLeftRadius: phase === 'exit' ? '48px' : '0px',
         borderBottomRightRadius: phase === 'exit' ? '48px' : '0px',
         transition:
-          'transform 0.72s cubic-bezier(0.77, 0, 0.175, 1), border-radius 0.72s cubic-bezier(0.77, 0, 0.175, 1)',
+          'transform 0.9s cubic-bezier(0.77, 0, 0.175, 1), border-radius 0.9s cubic-bezier(0.77, 0, 0.175, 1)',
       }}
     >
       {/* Subtle architectural dot grid + ambient glows */}
@@ -118,16 +125,16 @@ const VendiraPreloader = ({ oncePerSession = true, onComplete }) => {
         }}
       />
       <div
-        className="pointer-events-none absolute w-[34rem] h-[34rem] rounded-full blur-3xl transition-all duration-700"
+        className="pointer-events-none absolute w-[34rem] h-[34rem] rounded-full blur-3xl transition-all duration-1000"
         style={{
           background:
             'radial-gradient(circle, rgba(37,211,102,0.28) 0%, rgba(18,140,126,0.08) 55%, transparent 75%)',
           transform:
             phase === 'morph'
-              ? 'scale(1.25)'
+              ? 'scale(1.28)'
               : phase === 'brand'
               ? 'scale(0.95)'
-              : 'scale(0.8)',
+              : 'scale(0.82)',
         }}
       />
 
@@ -155,14 +162,9 @@ const VendiraPreloader = ({ oncePerSession = true, onComplete }) => {
                 key={idx}
                 className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2"
               >
+                {/* Middle wrapper handles pop-in & implosion transform */}
                 <div
-                  className={`whitespace-nowrap px-3.5 py-2 rounded-2xl text-xs sm:text-sm font-bold shadow-xl border flex items-center gap-1.5 ${
-                    msg.isBadge
-                      ? 'bg-[#0b3f38]/90 text-emerald-200 border-emerald-400/30'
-                      : msg.side === 'right'
-                      ? 'bg-[#DCF8C6] text-[#075E54] border-white/60 rounded-br-sm'
-                      : 'bg-white text-gray-800 border-emerald-100 rounded-bl-sm'
-                  } ${phase === 'chaos' ? 'vp-bubble-pop' : 'vp-bubble-collapse'}`}
+                  className={phase === 'chaos' ? 'vp-bubble-pop' : 'vp-bubble-collapse'}
                   style={{
                     '--tx': msg.tx,
                     '--ty': msg.ty,
@@ -171,8 +173,25 @@ const VendiraPreloader = ({ oncePerSession = true, onComplete }) => {
                     '--suck-delay': msg.suck,
                   }}
                 >
-                  {msg.isBadge && <ImageIcon className="w-3.5 h-3.5 text-[#25D366]" />}
-                  <span>{msg.text}</span>
+                  {/* Inner pill handles continuous gentle float without transform conflict */}
+                  <div
+                    className={`whitespace-nowrap px-3.5 py-2 rounded-2xl text-xs sm:text-sm font-bold shadow-xl border flex items-center gap-1.5 vp-bubble-float ${
+                      phase === 'morph' ? 'vp-paused' : ''
+                    } ${
+                      msg.isBadge
+                        ? 'bg-[#0b3f38]/90 text-emerald-200 border-emerald-400/30'
+                        : msg.side === 'right'
+                        ? 'bg-[#DCF8C6] text-[#075E54] border-white/60 rounded-br-sm'
+                        : 'bg-white text-gray-800 border-emerald-100 rounded-bl-sm'
+                    }`}
+                    style={{
+                      '--float-delay': `calc(${msg.delay} + 0.6s)`,
+                      '--float-dur': msg.floatDur,
+                    }}
+                  >
+                    {msg.isBadge && <ImageIcon className="w-3.5 h-3.5 text-[#25D366]" />}
+                    <span>{msg.text}</span>
+                  </div>
                 </div>
               </div>
             ))}
@@ -185,7 +204,7 @@ const VendiraPreloader = ({ oncePerSession = true, onComplete }) => {
             <div className="pointer-events-none absolute w-28 h-28 rounded-full border-2 border-[#25D366] vp-ring-burst" />
             <div
               className="pointer-events-none absolute w-28 h-28 rounded-full border border-emerald-200/70 vp-ring-burst"
-              style={{ animationDelay: '0.12s' }}
+              style={{ animationDelay: '0.2s' }}
             />
           </>
         )}
@@ -197,7 +216,10 @@ const VendiraPreloader = ({ oncePerSession = true, onComplete }) => {
               phase === 'morph' ? 'vp-store-in' : 'vp-store-out'
             }`}
           >
-            <div className="w-56 bg-white rounded-3xl p-3 shadow-[0_24px_80px_-12px_rgba(0,0,0,0.5)] border border-emerald-100">
+            <div className="relative overflow-hidden w-56 bg-white rounded-3xl p-3 shadow-[0_24px_80px_-12px_rgba(0,0,0,0.5)] border border-emerald-100">
+              {/* Light shimmer sweep once card finishes assembling */}
+              <div className="pointer-events-none absolute inset-0 -translate-x-full bg-gradient-to-r from-transparent via-white/45 to-transparent vp-shimmer" />
+
               {/* Mini Store Header */}
               <div className="flex items-center justify-between bg-[#075E54] text-white rounded-2xl px-3 py-2 mb-2.5">
                 <div className="flex items-center gap-2">
@@ -239,7 +261,7 @@ const VendiraPreloader = ({ oncePerSession = true, onComplete }) => {
               </div>
 
               {/* Shareable Store Link Pill */}
-              <div className="mt-2.5 bg-emerald-50 border border-emerald-200/80 rounded-xl px-2.5 py-1.5 flex items-center justify-between">
+              <div className="mt-2.5 bg-emerald-50 border border-emerald-200/80 rounded-xl px-2.5 py-1.5 flex items-center justify-between vp-link-in">
                 <div className="flex items-center gap-1.5 text-[10px] font-bold text-[#075E54]">
                   <Link2 className="w-3 h-3 text-[#128C7E]" />
                   <span>your-store-link</span>
@@ -275,12 +297,13 @@ const VendiraPreloader = ({ oncePerSession = true, onComplete }) => {
         )}
       </div>
 
-      {/* Bottom Progress Indicator */}
+      {/* Bottom Smooth 10s Progress Indicator */}
       <div className="absolute bottom-10 left-1/2 -translate-x-1/2 w-56 flex flex-col items-center gap-2.5">
         <div className="w-full h-1 bg-white/15 rounded-full overflow-hidden">
           <div
-            className="h-full bg-gradient-to-r from-[#25D366] to-emerald-200 rounded-full relative transition-all duration-700 ease-out"
-            style={{ width: progressWidth }}
+            className={`h-full bg-gradient-to-r from-[#25D366] to-emerald-200 rounded-full relative vp-progress-bar ${
+              phase === 'exit' ? 'vp-progress-done' : ''
+            }`}
           >
             <span className="absolute right-0 top-1/2 -translate-y-1/2 w-3 h-3 rounded-full bg-white shadow-[0_0_10px_#25D366]" />
           </div>
@@ -295,13 +318,13 @@ const VendiraPreloader = ({ oncePerSession = true, onComplete }) => {
         <button
           type="button"
           onClick={handleSkip}
-          className="absolute bottom-6 right-6 text-xs font-bold text-emerald-200/60 hover:text-white transition-colors px-3 py-1.5 rounded-full border border-white/10 hover:border-white/30"
+          className="absolute bottom-6 right-6 text-xs font-bold text-emerald-200/70 hover:text-white transition-colors px-3.5 py-1.5 rounded-full border border-white/15 hover:border-white/40 cursor-pointer"
         >
           Skip
         </button>
       )}
 
-      {/* Self-contained Keyframes (works cleanly without tailwind.config edits) */}
+      {/* Self-contained Keyframes */}
       <style>{`
         .vp-root {
           --spread: 0.76;
@@ -327,6 +350,11 @@ const VendiraPreloader = ({ oncePerSession = true, onComplete }) => {
               calc(var(--ty) * var(--spread))
             ) rotate(var(--rot)) scale(1);
           }
+        }
+
+        @keyframes vp-bubble-float {
+          0%, 100% { transform: translateY(0px); }
+          50% { transform: translateY(-6px); }
         }
 
         @keyframes vp-bubble-collapse {
@@ -361,20 +389,14 @@ const VendiraPreloader = ({ oncePerSession = true, onComplete }) => {
         }
 
         @keyframes vp-ring-burst {
-          0% {
-            opacity: 0.9;
-            transform: scale(0.35);
-          }
-          100% {
-            opacity: 0;
-            transform: scale(3.4);
-          }
+          0% { opacity: 0.9; transform: scale(0.35); }
+          100% { opacity: 0; transform: scale(3.5); }
         }
 
         @keyframes vp-store-in {
           0% {
             opacity: 0;
-            transform: perspective(900px) rotateX(22deg) scale(0.45) translateY(18px);
+            transform: perspective(900px) rotateX(22deg) scale(0.45) translateY(20px);
           }
           100% {
             opacity: 1;
@@ -390,7 +412,7 @@ const VendiraPreloader = ({ oncePerSession = true, onComplete }) => {
           }
           100% {
             opacity: 0;
-            transform: scale(0.6) translateY(-16px);
+            transform: scale(0.6) translateY(-18px);
             filter: blur(8px);
           }
         }
@@ -398,6 +420,16 @@ const VendiraPreloader = ({ oncePerSession = true, onComplete }) => {
         @keyframes vp-tile-in {
           0% { opacity: 0; transform: scale(0.65) translateY(8px); }
           100% { opacity: 1; transform: scale(1) translateY(0px); }
+        }
+
+        @keyframes vp-link-in {
+          0% { opacity: 0; transform: translateY(6px) scale(0.96); }
+          100% { opacity: 1; transform: translateY(0px) scale(1); }
+        }
+
+        @keyframes vp-shimmer {
+          0% { transform: translateX(-120%) skewX(-18deg); }
+          100% { transform: translateX(180%) skewX(-18deg); }
         }
 
         @keyframes vp-wordmark-up {
@@ -421,44 +453,72 @@ const VendiraPreloader = ({ oncePerSession = true, onComplete }) => {
           100% { opacity: 1; transform: translateY(0px); }
         }
 
+        @keyframes vp-progress-fill {
+          0% { width: 0%; }
+          36% { width: 38%; }
+          71% { width: 76%; }
+          91% { width: 100%; }
+          100% { width: 100%; }
+        }
+
         .vp-bubble-pop {
-          animation: vp-bubble-pop 0.45s cubic-bezier(0.34, 1.56, 0.64, 1) var(--delay) both;
+          animation: vp-bubble-pop 0.6s cubic-bezier(0.34, 1.56, 0.64, 1) var(--delay) both;
+        }
+        .vp-bubble-float {
+          animation: vp-bubble-float var(--float-dur) ease-in-out var(--float-delay) infinite;
+        }
+        .vp-paused {
+          animation-play-state: paused;
         }
         .vp-bubble-collapse {
-          animation: vp-bubble-collapse 0.48s cubic-bezier(0.55, 0, 0.85, 0.35) var(--suck-delay) forwards;
+          animation: vp-bubble-collapse 0.65s cubic-bezier(0.55, 0, 0.85, 0.35) var(--suck-delay) forwards;
         }
         .vp-core-pulse {
-          animation: vp-core-pulse 0.85s ease-in-out infinite;
+          animation: vp-core-pulse 1.1s ease-in-out infinite;
         }
         .vp-core-vanish {
-          animation: vp-core-vanish 0.32s ease-in forwards;
+          animation: vp-core-vanish 0.45s ease-in forwards;
         }
         .vp-badge-bounce {
-          animation: vp-badge-bounce 0.6s ease-in-out infinite;
+          animation: vp-badge-bounce 0.85s ease-in-out infinite;
         }
         .vp-ring-burst {
-          animation: vp-ring-burst 0.85s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+          animation: vp-ring-burst 1.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
         }
         .vp-store-in {
-          animation: vp-store-in 0.58s cubic-bezier(0.22, 1, 0.36, 1) 0.14s both;
+          animation: vp-store-in 0.9s cubic-bezier(0.22, 1, 0.36, 1) 0.38s both;
         }
         .vp-store-out {
-          animation: vp-store-out 0.36s ease-in forwards;
+          animation: vp-store-out 0.5s ease-in forwards;
         }
         .vp-tile-in {
-          animation: vp-tile-in 0.4s cubic-bezier(0.34, 1.56, 0.64, 1) var(--tile-delay) both;
+          animation: vp-tile-in 0.55s cubic-bezier(0.34, 1.56, 0.64, 1) var(--tile-delay) both;
+        }
+        .vp-link-in {
+          animation: vp-link-in 0.55s cubic-bezier(0.22, 1, 0.36, 1) 2s both;
+        }
+        .vp-shimmer {
+          animation: vp-shimmer 1.1s ease-in-out 2.15s both;
         }
         .vp-wordmark {
-          animation: vp-wordmark-up 0.5s cubic-bezier(0.16, 1, 0.3, 1) 0.1s both;
+          animation: vp-wordmark-up 0.7s cubic-bezier(0.16, 1, 0.3, 1) 0.2s both;
         }
         .vp-dot-drop {
-          animation: vp-dot-drop 0.55s cubic-bezier(0.34, 1.56, 0.64, 1) 0.28s both;
+          animation: vp-dot-drop 0.7s cubic-bezier(0.34, 1.56, 0.64, 1) 0.55s both;
         }
         .vp-dot-ping {
-          animation: vp-dot-ping 0.9s cubic-bezier(0.16, 1, 0.3, 1) 0.52s both;
+          animation: vp-dot-ping 1.05s cubic-bezier(0.16, 1, 0.3, 1) 0.9s both;
         }
         .vp-tagline {
-          animation: vp-fade-up 0.45s ease-out 0.34s both;
+          animation: vp-fade-up 0.6s ease-out 0.75s both;
+        }
+        .vp-progress-bar {
+          animation: vp-progress-fill 10s linear forwards;
+        }
+        .vp-progress-done {
+          animation: none;
+          width: 100%;
+          transition: width 0.3s ease-out;
         }
       `}</style>
     </div>
